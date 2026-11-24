@@ -11,12 +11,12 @@ import {
 } from 'lucide-react'
 import BottomSheet from '../ui/BottomSheet'
 import TaskForm, { type TaskFormData } from './TaskForm'
-import { parseQuickAdd, type QuickAddParsed } from '../../lib/quickAdd'
+import { parseQuickAdd, type QuickAddField, type QuickAddParsed } from '../../lib/quickAdd'
 import { useCreateTask } from '../../hooks/useTasks'
 import { useCreateAdhocTodo } from '../../hooks/useDailyTodos'
 import { PRIORITY_CONFIG } from '../../lib/constants'
 import { getDateLabel } from '../../lib/dates'
-import type { Priority, Category } from '../../types'
+import type { Priority } from '../../types'
 
 interface QuickCaptureSheetProps {
   isOpen: boolean
@@ -33,13 +33,7 @@ export default function QuickCaptureSheet({
   const [showFullForm, setShowFullForm] = useState(false)
   const [lastSavedTitle, setLastSavedTitle] = useState<string | null>(null)
   const [saveCount, setSaveCount] = useState(0)
-
-  // Overrides if user clicks 'x' on parsed chips
-  const [priorityOverride, setPriorityOverride] = useState<Priority | null | undefined>(undefined)
-  const [categoryOverride, setCategoryOverride] = useState<Category | null | undefined>(undefined)
-  const [dueDateOverride, setDueDateOverride] = useState<string | null | undefined>(undefined)
-  const [dueTimeOverride, setDueTimeOverride] = useState<string | null | undefined>(undefined)
-  const [estimateOverride, setEstimateOverride] = useState<number | null | undefined>(undefined)
+  const [ignoredFields, setIgnoredFields] = useState<QuickAddField[]>([])
 
   const inputRef = useRef<HTMLInputElement>(null)
   const createTask = useCreateTask()
@@ -49,6 +43,7 @@ export default function QuickCaptureSheet({
   useEffect(() => {
     if (initialText) {
       setText(initialText)
+      setIgnoredFields([])
     }
   }, [initialText])
 
@@ -58,36 +53,40 @@ export default function QuickCaptureSheet({
       setShowFullForm(false)
       setLastSavedTitle(null)
       setSaveCount(0)
-      resetOverrides()
+      setIgnoredFields([])
       setTimeout(() => {
         inputRef.current?.focus()
       }, 80)
     }
   }, [isOpen])
 
-  function resetOverrides() {
-    setPriorityOverride(undefined)
-    setCategoryOverride(undefined)
-    setDueDateOverride(undefined)
-    setDueTimeOverride(undefined)
-    setEstimateOverride(undefined)
+  const dismissField = (field: QuickAddField) => {
+    setIgnoredFields((prev) => (prev.includes(field) ? prev : [...prev, field]))
   }
 
-  // Parse text live
-  const parsed: QuickAddParsed = parseQuickAdd(text)
+  const handleTextChange = (next: string) => {
+    setText(next)
+    if (!next.trim()) {
+      setIgnoredFields([])
+    }
+  }
 
-  const activePriority = priorityOverride !== undefined ? (priorityOverride ?? undefined) : parsed.priority
-  const activeCategory = categoryOverride !== undefined ? (categoryOverride ?? undefined) : parsed.category
-  const activeDueDate = dueDateOverride !== undefined ? (dueDateOverride ?? undefined) : parsed.dueDate
-  const activeDueTime = dueTimeOverride !== undefined ? (dueTimeOverride ?? undefined) : parsed.dueTime
-  const activeEstimate = estimateOverride !== undefined ? (estimateOverride ?? undefined) : parsed.estimateMin
+  // Parse text live with ignored fields so dismissed tokens stay in the title
+  const parsed: QuickAddParsed = parseQuickAdd(text, new Date(), { ignore: ignoredFields })
+
+  const activePriority = parsed.priority
+  const activeCategory = parsed.category
+  const activeCourseId = parsed.courseId
+  const activeDueDate = parsed.dueDate
+  const activeDueTime = parsed.dueTime
+  const activeEstimate = parsed.estimateMin
 
   const titleToSave = parsed.title.trim()
 
   const hasTokens =
     Boolean(activePriority) ||
     Boolean(activeCategory) ||
-    Boolean(parsed.courseId) ||
+    Boolean(activeCourseId) ||
     Boolean(activeDueDate) ||
     Boolean(activeDueTime) ||
     Boolean(activeEstimate)
@@ -104,7 +103,7 @@ export default function QuickCaptureSheet({
           setLastSavedTitle(titleToSave)
           setSaveCount((c) => c + 1)
           setText('')
-          resetOverrides()
+          setIgnoredFields([])
           inputRef.current?.focus()
         },
       })
@@ -118,9 +117,9 @@ export default function QuickCaptureSheet({
         priority: activePriority || 'medium',
         category: activeCategory || 'personal',
         due_date: activeDueDate || null,
-        due_time: activeDueTime || parsed.dueTime || null,
-        estimate_min: activeEstimate ?? parsed.estimateMin ?? null,
-        description: parsed.courseId ? `Course: #${parsed.courseId}` : null,
+        due_time: activeDueTime || null,
+        estimate_min: activeEstimate ?? null,
+        description: activeCourseId ? `Course: #${activeCourseId}` : null,
         resources_url: null,
         energy_level: null,
         pin_to_today: pinToToday,
@@ -130,7 +129,7 @@ export default function QuickCaptureSheet({
           setLastSavedTitle(titleToSave)
           setSaveCount((c) => c + 1)
           setText('')
-          resetOverrides()
+          setIgnoredFields([])
           inputRef.current?.focus()
         },
       }
@@ -144,8 +143,8 @@ export default function QuickCaptureSheet({
         priority: data.priority,
         category: data.category,
         due_date: data.due_date || null,
-        due_time: data.due_time || activeDueTime || parsed.dueTime || null,
-        estimate_min: data.estimate_min ?? activeEstimate ?? parsed.estimateMin ?? null,
+        due_time: data.due_time || activeDueTime || null,
+        estimate_min: data.estimate_min ?? activeEstimate ?? null,
         description: data.description || null,
         resources_url: data.resources_url || null,
         energy_level: data.energy_level || null,
@@ -157,7 +156,7 @@ export default function QuickCaptureSheet({
           setSaveCount((c) => c + 1)
           setText('')
           setShowFullForm(false)
-          resetOverrides()
+          setIgnoredFields([])
           inputRef.current?.focus()
         },
       }
@@ -167,6 +166,7 @@ export default function QuickCaptureSheet({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault()
+      if (!titleToSave) return
       if (e.metaKey || e.ctrlKey || !parsed.toToday) {
         handleSave('tasks')
       } else {
@@ -208,7 +208,7 @@ export default function QuickCaptureSheet({
                 ref={inputRef}
                 type="text"
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => handleTextChange(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="e.g. Finish chemistry essay !high #college tomorrow 45m"
                 className="w-full text-base sm:text-sm px-4 py-3.5 rounded-2xl bg-gray-50 dark:bg-gray-800/80 border border-gray-200 dark:border-gray-700/80 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-xs"
@@ -237,7 +237,7 @@ export default function QuickCaptureSheet({
                     <span className="capitalize">{activePriority}</span>
                     <button
                       type="button"
-                      onClick={() => setPriorityOverride(null)}
+                      onClick={() => dismissField('priority')}
                       className="p-0.5 hover:text-red-500 transition-colors ml-0.5"
                       aria-label="Remove priority"
                     >
@@ -254,7 +254,7 @@ export default function QuickCaptureSheet({
                     <span>#{activeCategory}</span>
                     <button
                       type="button"
-                      onClick={() => setCategoryOverride(null)}
+                      onClick={() => dismissField('category')}
                       className="p-0.5 hover:text-red-500 transition-colors ml-0.5"
                       aria-label="Remove category"
                     >
@@ -264,11 +264,19 @@ export default function QuickCaptureSheet({
                 )}
 
                 {/* Course Chip */}
-                {parsed.courseId && (
+                {activeCourseId && (
                   <span
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800/50"
                   >
-                    <span>#{parsed.courseId}</span>
+                    <span>#{activeCourseId}</span>
+                    <button
+                      type="button"
+                      onClick={() => dismissField('course')}
+                      className="p-0.5 hover:text-red-500 transition-colors ml-0.5"
+                      aria-label="Remove course"
+                    >
+                      <X size={12} />
+                    </button>
                   </span>
                 )}
 
@@ -281,7 +289,7 @@ export default function QuickCaptureSheet({
                     <span>{getDateLabel(activeDueDate) || activeDueDate}</span>
                     <button
                       type="button"
-                      onClick={() => setDueDateOverride(null)}
+                      onClick={() => dismissField('dueDate')}
                       className="p-0.5 hover:text-red-500 transition-colors ml-0.5"
                       aria-label="Remove due date"
                     >
@@ -299,7 +307,7 @@ export default function QuickCaptureSheet({
                     <span>{activeDueTime.slice(0, 5)}</span>
                     <button
                       type="button"
-                      onClick={() => setDueTimeOverride(null)}
+                      onClick={() => dismissField('dueTime')}
                       className="p-0.5 hover:text-red-500 transition-colors ml-0.5"
                       aria-label="Remove time"
                     >
@@ -317,7 +325,7 @@ export default function QuickCaptureSheet({
                     <span>{activeEstimate >= 60 ? `${Math.floor(activeEstimate / 60)}h ${activeEstimate % 60 ? `${activeEstimate % 60}m` : ''}` : `${activeEstimate}m`}</span>
                     <button
                       type="button"
-                      onClick={() => setEstimateOverride(null)}
+                      onClick={() => dismissField('estimate')}
                       className="p-0.5 hover:text-red-500 transition-colors ml-0.5"
                       aria-label="Remove estimate"
                     >

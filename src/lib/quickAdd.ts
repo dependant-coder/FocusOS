@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { todayLocal, addDaysLocal } from './dates'
+import { localDateString, addDaysLocal } from './dates'
 import type { Priority, Category } from '../types'
 
 export const QuickAddParsedSchema = z.object({
@@ -14,6 +14,12 @@ export const QuickAddParsedSchema = z.object({
 })
 
 export type QuickAddParsed = z.infer<typeof QuickAddParsedSchema>
+
+export type QuickAddField = 'priority' | 'category' | 'course' | 'dueDate' | 'dueTime' | 'estimate'
+
+export interface ParseQuickAddOptions {
+  ignore?: QuickAddField[]
+}
 
 const WEEKDAY_NAMES: Record<string, number> = {
   sun: 0,
@@ -50,221 +56,417 @@ const MONTH_NAMES: Record<string, number> = {
   dec: 11, december: 11,
 }
 
-function getNextWeekdayDate(targetDay: number, fromDate: Date = new Date()): string {
+const WEEKDAY_PATTERN = Object.keys(WEEKDAY_NAMES).join('|')
+const MONTH_PATTERN = Object.keys(MONTH_NAMES).join('|')
+const DATE_PREPOSITION_PREFIX = '(?:(?:due\\s+)?(?:on|by|for|until|before)|due)'
+const WEEKDAY_PREPOSITION_PREFIX = '(?:(?:due\\s+)?(?:on|by|next|this|until|before|for)|due)'
+const CATEGORY_NAMES = new Set(['college', 'personal', 'skill'])
+
+function isValidCalendarDate(year: number, monthIdx: number, day: number): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(monthIdx) || !Number.isInteger(day)) return false
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return false
+  const dt = new Date(year, monthIdx, day)
+  return dt.getFullYear() === year && dt.getMonth() === monthIdx && dt.getDate() === day
+}
+
+function getNextWeekdayDate(targetDay: number, fromDate: Date): string {
   const currentDay = fromDate.getDay()
   let daysAhead = targetDay - currentDay
   if (daysAhead <= 0) {
     daysAhead += 7
   }
-  const target = new Date(fromDate)
-  target.setDate(fromDate.getDate() + daysAhead)
+  const target = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate() + daysAhead)
   const y = target.getFullYear()
   const m = String(target.getMonth() + 1).padStart(2, '0')
   const d = String(target.getDate()).padStart(2, '0')
   return `${y}-${m}-${d}`
 }
 
-function formatMonthDay(monthIdx: number, day: number, fromDate: Date = new Date()): string {
-  let year = fromDate.getFullYear()
-  const candidate = new Date(year, monthIdx, day)
-  // If date already passed by more than 1 day this year, schedule for next year
-  if (candidate.getTime() < fromDate.getTime() - 86400000) {
-    year += 1
+function resolveMonthDay(monthIdx: number, day: number, fromDate: Date): string | null {
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return null
+  const refYear = fromDate.getFullYear()
+  const refMonth = fromDate.getMonth()
+  const refDay = fromDate.getDate()
+
+  let targetYear = refYear
+  if (monthIdx < refMonth || (monthIdx === refMonth && day < refDay)) {
+    targetYear = refYear + 1
   }
+
+  if (!isValidCalendarDate(targetYear, monthIdx, day)) {
+    return null
+  }
+
   const m = String(monthIdx + 1).padStart(2, '0')
   const d = String(day).padStart(2, '0')
-  return `${year}-${m}-${d}`
+  return `${targetYear}-${m}-${d}`
+}
+
+function parseValidTime(
+  hStr: string,
+  mStr: string | undefined,
+  mer: string | undefined
+): string | null {
+  const rawHour = parseInt(hStr, 10)
+  const min = mStr !== undefined ? parseInt(mStr, 10) : 0
+  if (Number.isNaN(rawHour) || Number.isNaN(min) || min < 0 || min > 59) return null
+
+  let hour = rawHour
+  if (mer) {
+    // 12-hour form requires 1..12 with am/pm
+    if (rawHour < 1 || rawHour > 12) return null
+    const isPm = mer.toLowerCase() === 'pm'
+    if (isPm && hour < 12) hour += 12
+    if (!isPm && hour === 12) hour = 0
+  } else {
+    // 24-hour form requires 0..23
+    if (rawHour < 0 || rawHour > 23) return null
+  }
+
+  return `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}:00`
+}
+
+function collapseSpaces(s: string): string {
+  return s.replace(/\s+/g, ' ').trim()
 }
 
 /**
  * Parses a free-form string into structured task properties.
- * Extracts tokens (!priority, #category, dates, times, estimates) and cleans the title.
+ * Extracts tokens (!priority, #category, #course, dates, times, estimates) and cleans the title.
+ * Never throws; invalid tokens remain untouched in the title.
  */
-export function parseQuickAdd(input: string, referenceDate: Date = new Date()): QuickAddParsed {
-  if (!input || !input.trim()) {
+export function parseQuickAdd(
+  input: string,
+  referenceDate: Date = new Date(),
+  options?: ParseQuickAddOptions
+): QuickAddParsed {
+  try {
+    if (typeof input !== 'string' || !input.trim()) {
+      return {
+        title: '',
+        toToday: true,
+      }
+    }
+
+    const refDate =
+      referenceDate instanceof Date && !Number.isNaN(referenceDate.getTime())
+        ? referenceDate
+        : new Date()
+    const refTodayStr = localDateString(refDate)
+    const ignored = new Set<QuickAddField>(options?.ignore ?? [])
+
+    let text = input.trim()
+    let priority: Priority | undefined
+    let category: Category | undefined
+    let courseId: string | undefined
+    let dueDate: string | undefined
+    let dueTime: string | undefined
+    let estimateMin: number | undefined
+    let removedDateOrTime = false
+
+    // 1. Priority: !crit, !critical, !1, !high, !2, !med, !medium, !3, !low, !4
+    if (!ignored.has('priority')) {
+      text = text.replace(
+        /(?:^|\s)!(crit(?:ical)?|high|med(?:ium)?|low|[1-4])(?=\s|$)/i,
+        (_, p: string) => {
+          const val = p.toLowerCase()
+          if (val === 'crit' || val === 'critical' || val === '1') priority = 'critical'
+          else if (val === 'high' || val === '2') priority = 'high'
+          else if (val === 'med' || val === 'medium' || val === '3') priority = 'medium'
+          else if (val === 'low' || val === '4') priority = 'low'
+          return ' '
+        }
+      )
+    }
+
+    // 2a. Category: #college, #personal, #skill
+    if (!ignored.has('category')) {
+      text = text.replace(/(?:^|\s)#(college|personal|skill)(?=\s|$)/i, (_, cat: string) => {
+        category = cat.toLowerCase() as Category
+        return ' '
+      })
+    }
+
+    // 2b. Course: must start with a letter (e.g. #cs101); #123 stays plain text
+    if (!ignored.has('course')) {
+      text = text.replace(/(?:^|\s)#([a-z][a-z0-9_-]*)(?=\s|$)/gi, (match, tag: string) => {
+        if (courseId !== undefined) return match
+        if (CATEGORY_NAMES.has(tag.toLowerCase())) return match
+        courseId = tag.toUpperCase()
+        return ' '
+      })
+    }
+
+    // 3. Estimate: 1h30m, 2h, 45m, 90 min (must be > 0; 0m/0h stay in title)
+    if (!ignored.has('estimate')) {
+      text = text.replace(
+        /(?:^|\s)(?:for\s+)?(?:approx\s+)?(\d+)\s*h(?:our)?s?\s*(\d+)\s*m(?:in)?s?(?=\s|$)/gi,
+        (match, h: string, m: string) => {
+          if (estimateMin !== undefined) return match
+          const total = parseInt(h, 10) * 60 + parseInt(m, 10)
+          if (!Number.isFinite(total) || total <= 0) return match
+          estimateMin = total
+          return ' '
+        }
+      )
+
+      if (estimateMin === undefined) {
+        text = text.replace(
+          /(?:^|\s)(?:for\s+)?(?:approx\s+)?(\d+)\s*h(?:our)?s?(?=\s|$)/gi,
+          (match, h: string) => {
+            if (estimateMin !== undefined) return match
+            const total = parseInt(h, 10) * 60
+            if (!Number.isFinite(total) || total <= 0) return match
+            estimateMin = total
+            return ' '
+          }
+        )
+      }
+
+      if (estimateMin === undefined) {
+        text = text.replace(
+          /(?:^|\s)(?:for\s+)?(?:approx\s+)?(\d+)\s*m(?:in)?s?(?=\s|$)/gi,
+          (match, m: string) => {
+            if (estimateMin !== undefined) return match
+            const total = parseInt(m, 10)
+            if (!Number.isFinite(total) || total <= 0) return match
+            estimateMin = total
+            return ' '
+          }
+        )
+      }
+    }
+
+    // 4. Time: by 5pm, at 17:30, 11:59pm, 9:00 am (validated 24h 0-23/0-59 or 12h 1-12 am/pm)
+    if (!ignored.has('dueTime')) {
+      text = text.replace(
+        /(?:^|\s)(?:(?:due\s+)?(?:by|at|for|until|before)\s+|due\s+)?(\d{1,2}):(\d{2})\s*(am|pm)?(?=\s|$)/gi,
+        (match, h: string, m: string, mer?: string) => {
+          if (dueTime !== undefined) return match
+          const parsedTime = parseValidTime(h, m, mer)
+          if (!parsedTime) return match
+          dueTime = parsedTime
+          removedDateOrTime = true
+          return ' '
+        }
+      )
+
+      if (dueTime === undefined) {
+        text = text.replace(
+          /(?:^|\s)(?:(?:due\s+)?(?:by|at|for|until|before)\s+|due\s+)?(\d{1,2})\s*(am|pm)(?=\s|$)/gi,
+          (match, h: string, mer: string) => {
+            if (dueTime !== undefined) return match
+            const parsedTime = parseValidTime(h, undefined, mer)
+            if (!parsedTime) return match
+            dueTime = parsedTime
+            removedDateOrTime = true
+            return ' '
+          }
+        )
+      }
+    }
+
+    // Normalize spaces before positional date matching
+    text = collapseSpaces(text)
+
+    // 5. Dates
+    if (!ignored.has('dueDate')) {
+      // 5a. today
+      text = text.replace(
+        new RegExp(`(?:^|\\s)(?:${DATE_PREPOSITION_PREFIX}\\s+)?today(?=\\s|$)`, 'i'),
+        () => {
+          dueDate = refTodayStr
+          removedDateOrTime = true
+          return ' '
+        }
+      )
+
+      // 5b. tomorrow
+      if (!dueDate) {
+        text = text.replace(
+          new RegExp(`(?:^|\\s)(?:${DATE_PREPOSITION_PREFIX}\\s+)?tomorrow(?=\\s|$)`, 'i'),
+          () => {
+            dueDate = addDaysLocal(refTodayStr, 1)
+            removedDateOrTime = true
+            return ' '
+          }
+        )
+      }
+
+      // 5c. next week
+      if (!dueDate) {
+        text = text.replace(
+          new RegExp(`(?:^|\\s)(?:${DATE_PREPOSITION_PREFIX}\\s+)?next\\s+week(?=\\s|$)`, 'i'),
+          () => {
+            dueDate = addDaysLocal(refTodayStr, 7)
+            removedDateOrTime = true
+            return ' '
+          }
+        )
+      }
+
+      // 5d. in N days
+      if (!dueDate) {
+        text = text.replace(
+          new RegExp(`(?:^|\\s)(?:${DATE_PREPOSITION_PREFIX}\\s+)?in\\s+(\\d+)\\s+days?(?=\\s|$)`, 'gi'),
+          (match, daysStr: string) => {
+            if (dueDate !== undefined) return match
+            const days = parseInt(daysStr, 10)
+            if (!Number.isFinite(days) || days < 0 || days > 36500) return match
+            dueDate = addDaysLocal(refTodayStr, days)
+            removedDateOrTime = true
+            return ' '
+          }
+        )
+      }
+
+      // 5e. Month-first date: oct 30, october 30, oct 5th
+      if (!dueDate) {
+        const monthFirstRegex = new RegExp(
+          `(?:^|\\s)(?:${DATE_PREPOSITION_PREFIX}\\s+)?(${MONTH_PATTERN})\\s+(\\d{1,2})(?:st|nd|rd|th)?(?=\\s|$)`,
+          'gi'
+        )
+        text = text.replace(monthFirstRegex, (match, mStr: string, dStr: string) => {
+          if (dueDate !== undefined) return match
+          const monthIdx = MONTH_NAMES[mStr.toLowerCase()]
+          const day = parseInt(dStr, 10)
+          const resolved = monthIdx !== undefined ? resolveMonthDay(monthIdx, day, refDate) : null
+          if (!resolved) return match
+          dueDate = resolved
+          removedDateOrTime = true
+          return ' '
+        })
+      }
+
+      // 5f. Day-first date: 5 oct, 5th oct, 5 october
+      if (!dueDate) {
+        const dayFirstRegex = new RegExp(
+          `(?:^|\\s)(?:${DATE_PREPOSITION_PREFIX}\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_PATTERN})(?=\\s|$)`,
+          'gi'
+        )
+        text = text.replace(dayFirstRegex, (match, dStr: string, mStr: string) => {
+          if (dueDate !== undefined) return match
+          const monthIdx = MONTH_NAMES[mStr.toLowerCase()]
+          const day = parseInt(dStr, 10)
+          const resolved = monthIdx !== undefined ? resolveMonthDay(monthIdx, day, refDate) : null
+          if (!resolved) return match
+          dueDate = resolved
+          removedDateOrTime = true
+          return ' '
+        })
+      }
+
+      // 5g. Numeric date: 30/10 or 10/30
+      if (!dueDate) {
+        const numericDateRegex = new RegExp(
+          `(?:^|\\s)(?:${DATE_PREPOSITION_PREFIX}\\s+)?(\\d{1,2})\\/(\\d{1,2})(?=\\s|$)`,
+          'gi'
+        )
+        text = text.replace(numericDateRegex, (match, p1: string, p2: string) => {
+          if (dueDate !== undefined) return match
+          const n1 = parseInt(p1, 10)
+          const n2 = parseInt(p2, 10)
+          let monthIdx: number
+          let day: number
+          if (n1 > 12 && n2 <= 12) {
+            // DD/MM
+            day = n1
+            monthIdx = n2 - 1
+          } else {
+            // MM/DD
+            monthIdx = n1 - 1
+            day = n2
+          }
+          const resolved = resolveMonthDay(monthIdx, day, refDate)
+          if (!resolved) return match
+          dueDate = resolved
+          removedDateOrTime = true
+          return ' '
+        })
+      }
+
+      // 5h. Weekday: ONLY when after on/by/next/this/until/before/due/for, or first word, or last word
+      text = collapseSpaces(text)
+      if (!dueDate) {
+        // After preposition
+        const prepWeekdayRegex = new RegExp(
+          `(?:^|\\s)${WEEKDAY_PREPOSITION_PREFIX}\\s+(${WEEKDAY_PATTERN})(?=\\s|$)`,
+          'i'
+        )
+        text = text.replace(prepWeekdayRegex, (match, dayStr: string) => {
+          const dayNum = WEEKDAY_NAMES[dayStr.toLowerCase()]
+          if (dayNum === undefined) return match
+          dueDate = getNextWeekdayDate(dayNum, refDate)
+          removedDateOrTime = true
+          return ' '
+        })
+      }
+
+      if (!dueDate) {
+        // First word
+        const firstWeekdayRegex = new RegExp(`^(${WEEKDAY_PATTERN})(?=\\s|$)`, 'i')
+        text = text.replace(firstWeekdayRegex, (match, dayStr: string) => {
+          const dayNum = WEEKDAY_NAMES[dayStr.toLowerCase()]
+          if (dayNum === undefined) return match
+          dueDate = getNextWeekdayDate(dayNum, refDate)
+          removedDateOrTime = true
+          return ' '
+        })
+      }
+
+      if (!dueDate) {
+        // Last word
+        const lastWeekdayRegex = new RegExp(`(?:^|\\s)(${WEEKDAY_PATTERN})$`, 'i')
+        text = text.replace(lastWeekdayRegex, (match, dayStr: string) => {
+          const dayNum = WEEKDAY_NAMES[dayStr.toLowerCase()]
+          if (dayNum === undefined) return match
+          dueDate = getNextWeekdayDate(dayNum, refDate)
+          removedDateOrTime = true
+          return ' '
+        })
+      }
+    }
+
+    // Collapse spaces and strip dangling prepositions left behind after removing a date/time token
+    let cleanTitle = collapseSpaces(text)
+    if (removedDateOrTime) {
+      let prev: string
+      do {
+        prev = cleanTitle
+        cleanTitle = cleanTitle.replace(/(?:^|\s)(?:for|on|by|at|until|before|due)$/i, '').trim()
+      } while (cleanTitle !== prev)
+    }
+
+    cleanTitle = cleanTitle.replace(/^[,.-]\s*|\s*[,.-]$/g, '').trim()
+
+    // Default toToday logic: if dueDate is today or no date specified, default toToday = true
+    const toToday = !dueDate || dueDate === refTodayStr
+
+    const candidate: QuickAddParsed = {
+      title: cleanTitle,
+      priority,
+      category,
+      courseId,
+      dueDate,
+      dueTime,
+      estimateMin,
+      toToday,
+    }
+
+    const validated = QuickAddParsedSchema.safeParse(candidate)
+    if (validated.success) {
+      return validated.data
+    }
+
+    // Defensive fallback: never throw, drop invalid optional fields
     return {
-      title: '',
+      title: typeof cleanTitle === 'string' ? cleanTitle : input.trim(),
+      toToday: true,
+    }
+  } catch {
+    return {
+      title: typeof input === 'string' ? input.trim() : '',
       toToday: true,
     }
   }
-
-  let text = input.trim()
-  let priority: Priority | undefined
-  let category: Category | undefined
-  let courseId: string | undefined
-  let dueDate: string | undefined
-  let dueTime: string | undefined
-  let estimateMin: number | undefined
-
-  const todayStr = todayLocal()
-
-  // 1. Priority: !crit, !critical, !1, !high, !2, !med, !medium, !3, !low, !4
-  text = text.replace(/(?:^|\s)!(crit(?:ical)?|high|med(?:ium)?|low|[1-4])(?=\s|$)/i, (_, p) => {
-    const val = p.toLowerCase()
-    if (val === 'crit' || val === 'critical' || val === '1') priority = 'critical'
-    else if (val === 'high' || val === '2') priority = 'high'
-    else if (val === 'med' || val === 'medium' || val === '3') priority = 'medium'
-    else if (val === 'low' || val === '4') priority = 'low'
-    return ''
-  })
-
-  // 2. Category / Course: #college, #personal, #skill, or #CS101 (course)
-  text = text.replace(/(?:^|\s)#([a-z0-9_-]+)(?=\s|$)/i, (_, cat) => {
-    const val = cat.toLowerCase()
-    if (val === 'college' || val === 'personal' || val === 'skill') {
-      category = val as Category
-    } else {
-      courseId = cat.toUpperCase()
-    }
-    return ''
-  })
-
-  // 3. Estimate: 1h30m, 2h, 45m, 90 min
-  text = text.replace(/(?:^|\s)(?:for\s+)?(?:approx\s+)?(\d+)\s*h(?:our)?s?\s*(\d+)\s*m(?:in)?s?(?=\s|$)/i, (_, h, m) => {
-    estimateMin = parseInt(h, 10) * 60 + parseInt(m, 10)
-    return ''
-  })
-
-  if (!estimateMin) {
-    text = text.replace(/(?:^|\s)(?:for\s+)?(?:approx\s+)?(\d+)\s*h(?:our)?s?(?=\s|$)/i, (_, h) => {
-      estimateMin = parseInt(h, 10) * 60
-      return ''
-    })
-  }
-
-  if (!estimateMin) {
-    text = text.replace(/(?:^|\s)(?:for\s+)?(?:approx\s+)?(\d+)\s*m(?:in)?s?(?=\s|$)/i, (_, m) => {
-      estimateMin = parseInt(m, 10)
-      return ''
-    })
-  }
-
-  // 4. Time: by 5pm, at 17:30, 11:59pm, 9:00 am
-  text = text.replace(/(?:^|\s)(?:by|at|due\s+at)?\s*(\d{1,2}):(\d{2})\s*(am|pm)?(?=\s|$)/i, (_, h, m, mer) => {
-    let hour = parseInt(h, 10)
-    const min = parseInt(m, 10)
-    if (mer) {
-      const isPm = mer.toLowerCase() === 'pm'
-      if (isPm && hour < 12) hour += 12
-      if (!isPm && hour === 12) hour = 0
-    }
-    dueTime = `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}:00`
-    return ''
-  })
-
-  if (!dueTime) {
-    text = text.replace(/(?:^|\s)(?:by|at|due\s+at)?\s*(\d{1,2})\s*(am|pm)(?=\s|$)/i, (_, h, mer) => {
-      let hour = parseInt(h, 10)
-      const isPm = mer.toLowerCase() === 'pm'
-      if (isPm && hour < 12) hour += 12
-      if (!isPm && hour === 12) hour = 0
-      dueTime = `${String(hour).padStart(2, '0')}:00:00`
-      return ''
-    })
-  }
-
-  // 5. Date: today, tomorrow, next week, in N days
-  text = text.replace(/(?:^|\s)(?:due\s+)?(today)(?=\s|$)/i, () => {
-    dueDate = todayStr
-    return ''
-  })
-
-  if (!dueDate) {
-    text = text.replace(/(?:^|\s)(?:due\s+)?(tomorrow)(?=\s|$)/i, () => {
-      dueDate = addDaysLocal(todayStr, 1)
-      return ''
-    })
-  }
-
-  if (!dueDate) {
-    text = text.replace(/(?:^|\s)(?:due\s+)?next\s+week(?=\s|$)/i, () => {
-      dueDate = addDaysLocal(todayStr, 7)
-      return ''
-    })
-  }
-
-  if (!dueDate) {
-    text = text.replace(/(?:^|\s)(?:due\s+)?in\s+(\d+)\s+days?(?=\s|$)/i, (_, days) => {
-      dueDate = addDaysLocal(todayStr, parseInt(days, 10))
-      return ''
-    })
-  }
-
-  // Next weekday: mon..sun, monday..sunday
-  if (!dueDate) {
-    const weekdayRegex = new RegExp(
-      `(?:^|\\s)(?:due\\s+)?(?:on\\s+)?(${Object.keys(WEEKDAY_NAMES).join('|')})(?=\\s|$)`,
-      'i'
-    )
-    text = text.replace(weekdayRegex, (_, dayStr) => {
-      const dayNum = WEEKDAY_NAMES[dayStr.toLowerCase()]
-      if (dayNum !== undefined) {
-        dueDate = getNextWeekdayDate(dayNum, referenceDate)
-      }
-      return ''
-    })
-  }
-
-  // Specific month date: oct 30, october 30, 30 oct
-  if (!dueDate) {
-    const monthsPattern = Object.keys(MONTH_NAMES).join('|')
-    const monthFirstRegex = new RegExp(
-      `(?:^|\\s)(?:due\\s+)?(?:on\\s+)?(${monthsPattern})\\s+(\\d{1,2})(?:st|nd|rd|th)?(?=\\s|$)`,
-      'i'
-    )
-    text = text.replace(monthFirstRegex, (_, mStr, dStr) => {
-      const monthIdx = MONTH_NAMES[mStr.toLowerCase()]
-      const day = parseInt(dStr, 10)
-      if (monthIdx !== undefined && day >= 1 && day <= 31) {
-        dueDate = formatMonthDay(monthIdx, day, referenceDate)
-      }
-      return ''
-    })
-  }
-
-  // Numeric date: 30/10 or 10/30 (if year omitted)
-  if (!dueDate) {
-    text = text.replace(/(?:^|\s)(?:due\s+)?(?:on\s+)?(\d{1,2})\/(\d{1,2})(?=\s|$)/i, (_, p1, p2) => {
-      const n1 = parseInt(p1, 10)
-      const n2 = parseInt(p2, 10)
-      let monthIdx: number
-      let day: number
-      if (n1 > 12 && n2 <= 12) {
-        // DD/MM
-        day = n1
-        monthIdx = n2 - 1
-      } else {
-        // MM/DD
-        monthIdx = n1 - 1
-        day = n2
-      }
-      if (monthIdx >= 0 && monthIdx < 12 && day >= 1 && day <= 31) {
-        dueDate = formatMonthDay(monthIdx, day, referenceDate)
-      }
-      return ''
-    })
-  }
-
-  // Clean title: collapse spaces, remove dangling punctuation
-  const cleanTitle = text
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^[,.-]\s*|\s*[,.-]$/g, '')
-
-  // Default toToday logic:
-  // If dueDate is today or no date specified at all, default toToday = true
-  const toToday = !dueDate || dueDate === todayStr
-
-  const result: QuickAddParsed = {
-    title: cleanTitle || input.trim(),
-    priority,
-    category,
-    courseId,
-    dueDate,
-    dueTime,
-    estimateMin,
-    toToday,
-  }
-
-  return QuickAddParsedSchema.parse(result)
 }

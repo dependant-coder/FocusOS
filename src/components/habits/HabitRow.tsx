@@ -5,7 +5,8 @@ import { Check, Minus, MoreVertical, Archive, GripVertical, ChevronUp, ChevronDo
 import type { Habit, HabitLog } from '../../hooks/useHabits'
 import StreakDots from './StreakDots'
 import { todayLocal } from '../../lib/dates'
-import { isHabitDue, currentStreak } from '../../lib/habits'
+import { isHabitDue, currentStreak, getHabitNudge } from '../../lib/habits'
+import { useHabitGraceDays } from '../../hooks/useHabitGraceDays'
 
 interface HabitRowProps {
   habit: Habit
@@ -38,11 +39,13 @@ export default function HabitRow({
   const todayStr = todayLocal()
   const isDue = isHabitDue(habit, todayStr)
   const isDone = todayLog?.completed ?? false
+  const graceDays = useHabitGraceDays()
   const completedDates = recentLogs
     .filter((l) => l.completed)
     .map((l) => l.date)
 
-  const { streak, graceUsed } = currentStreak(habit, completedDates, todayStr)
+  const { streak, graceUsed } = currentStreak(habit, completedDates, todayStr, { graceDays })
+  const nudge = getHabitNudge(habit, completedDates, todayStr)
 
   const {
     attributes,
@@ -190,11 +193,15 @@ export default function HabitRow({
                 {frequencyLabel}
               </span>
               {streak > 0 ? (
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border border-amber-200/60 dark:border-amber-800/40">
-                  🔥 {streak}
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border border-amber-200/60 dark:border-amber-800/40">
+                  <span>🔥 {streak}</span>
                   {graceUsed > 0 && (
-                    <span className="text-[9px] text-amber-500" title="Grace active">
-                      ✦
+                    <span
+                      className="text-[9px] text-amber-600 dark:text-amber-300 font-medium"
+                      title={`${graceUsed} grace ${graceUsed === 1 ? 'day' : 'days'} used — missed due ${graceUsed === 1 ? 'day' : 'days'} forgiven`}
+                      aria-label={`${graceUsed} grace ${graceUsed === 1 ? 'day' : 'days'} used`}
+                    >
+                      · grace day used
                     </span>
                   )}
                 </span>
@@ -206,6 +213,12 @@ export default function HabitRow({
             {/* Frequency-aware 7-day dots */}
             <StreakDots completedDates={completedDates} habit={habit} />
           </div>
+
+          {nudge && (
+            <p className="mt-1.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+              {nudge}
+            </p>
+          )}
         </div>
 
         {/* Overflow Menu with Archive (using Archive icon, NOT Trash2) */}

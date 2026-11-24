@@ -2,7 +2,8 @@ import { useState, useMemo } from 'react'
 import BottomSheet from '../ui/BottomSheet'
 import type { Habit, HabitLog } from '../../hooks/useHabits'
 import { todayLocal, addDaysLocal, formatShortDate } from '../../lib/dates'
-import { isHabitDue, currentStreak, longestStreak, completionRate } from '../../lib/habits'
+import { isHabitDue, currentStreak, longestStreak, completionRate, getHabitNudge } from '../../lib/habits'
+import { useHabitGraceDays } from '../../hooks/useHabitGraceDays'
 import { Archive, Edit3, Flame, Trophy, CheckCircle, Percent } from 'lucide-react'
 
 interface HabitDetailProps {
@@ -25,6 +26,7 @@ export default function HabitDetail({
   const [rangeDays, setRangeDays] = useState<30 | 90>(30)
 
   const todayStr = todayLocal()
+  const graceDays = useHabitGraceDays()
 
   const completedDates = useMemo(() => {
     if (!habit) return []
@@ -35,16 +37,17 @@ export default function HabitDetail({
 
   const stats = useMemo(() => {
     if (!habit) {
-      return { streak: 0, graceUsed: 0, longest: 0, total: 0, rate: 0 }
+      return { streak: 0, graceUsed: 0, longest: 0, total: 0, rate: 0, nudge: null as string | null }
     }
-    const { streak, graceUsed } = currentStreak(habit, completedDates, todayStr)
+    const { streak, graceUsed } = currentStreak(habit, completedDates, todayStr, { graceDays })
     const startDate = addDaysLocal(todayStr, -(rangeDays - 1))
-    const longest = longestStreak(habit, completedDates, startDate, todayStr)
+    const longest = longestStreak(habit, completedDates, startDate, todayStr, { graceDays })
     const total = completedDates.length
     const rate = completionRate(habit, completedDates, startDate, todayStr)
+    const nudge = getHabitNudge(habit, completedDates, todayStr)
 
-    return { streak, graceUsed, longest, total, rate }
-  }, [habit, completedDates, todayStr, rangeDays])
+    return { streak, graceUsed, longest, total, rate, nudge }
+  }, [habit, completedDates, todayStr, rangeDays, graceDays])
 
   // Calendar cells for the selected range (30 or 90 days)
   const calendarCells = useMemo(() => {
@@ -90,74 +93,82 @@ export default function HabitDetail({
           </div>
         </div>
 
-        {/* 4 Stat Cards */}
-        <div className="grid grid-cols-2 gap-2.5">
-          {/* Current streak */}
-          <div className="p-3 bg-gray-50 dark:bg-gray-800/60 rounded-xl border border-gray-200/50 dark:border-gray-700/50">
-            <div className="flex items-center gap-1.5 text-amber-500 mb-1">
-              <Flame size={14} />
-              <span className="text-[10px] uppercase font-semibold tracking-wider text-gray-500 dark:text-gray-400">
-                Current Streak
-              </span>
-            </div>
-            <div className="flex items-baseline gap-1">
-              <span className="text-xl font-bold text-gray-900 dark:text-white">
-                {stats.streak}
-              </span>
-              <span className="text-xs text-gray-400">days</span>
-              {stats.graceUsed > 0 && (
-                <span className="text-[10px] text-amber-500 font-medium ml-auto" title="Grace period active">
-                  ✦ Grace
+        {/* Supportive, non-shaming nudge */}
+        {stats.nudge && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-800/50 text-xs font-medium text-indigo-800 dark:text-indigo-200">
+            {stats.nudge}
+          </div>
+        )}
+
+        {/* Exactly 3 Headline Stat Cards: Current Streak, Total Completions, 30-day Consistency % */}
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-3 gap-2.5" data-testid="habit-detail-headlines">
+            {/* 1. Current streak */}
+            <div className="p-3 bg-gray-50 dark:bg-gray-800/60 rounded-xl border border-gray-200/50 dark:border-gray-700/50">
+              <div className="flex items-center gap-1 text-amber-500 mb-1">
+                <Flame size={13} />
+                <span className="text-[10px] uppercase font-semibold tracking-wider text-gray-500 dark:text-gray-400 truncate">
+                  Current Streak
                 </span>
+              </div>
+              <div className="flex items-baseline gap-1">
+                <span className="text-xl font-bold text-gray-900 dark:text-white tabular-nums">
+                  {stats.streak}
+                </span>
+                <span className="text-xs text-gray-400">d</span>
+              </div>
+              {stats.graceUsed > 0 && (
+                <p
+                  className="mt-1 text-[10px] text-amber-600 dark:text-amber-400 font-medium leading-tight"
+                  title={`${stats.graceUsed} grace ${stats.graceUsed === 1 ? 'day' : 'days'} used — missed due ${stats.graceUsed === 1 ? 'day' : 'days'} forgiven`}
+                  aria-label={`${stats.graceUsed} grace ${stats.graceUsed === 1 ? 'day' : 'days'} used`}
+                >
+                  grace day used
+                </p>
               )}
             </div>
+
+            {/* 2. Total completions (never resets) */}
+            <div className="p-3 bg-gray-50 dark:bg-gray-800/60 rounded-xl border border-gray-200/50 dark:border-gray-700/50">
+              <div className="flex items-center gap-1 text-blue-500 mb-1">
+                <CheckCircle size={13} />
+                <span className="text-[10px] uppercase font-semibold tracking-wider text-gray-500 dark:text-gray-400 truncate">
+                  Total Done
+                </span>
+              </div>
+              <div className="flex items-baseline gap-1">
+                <span className="text-xl font-bold text-gray-900 dark:text-white tabular-nums">
+                  {stats.total}
+                </span>
+                <span className="text-xs text-gray-400">total</span>
+              </div>
+            </div>
+
+            {/* 3. Consistency % */}
+            <div className="p-3 bg-gray-50 dark:bg-gray-800/60 rounded-xl border border-gray-200/50 dark:border-gray-700/50">
+              <div className="flex items-center gap-1 text-emerald-500 mb-1">
+                <Percent size={13} />
+                <span className="text-[10px] uppercase font-semibold tracking-wider text-gray-500 dark:text-gray-400 truncate">
+                  {rangeDays}d Consistency
+                </span>
+              </div>
+              <div className="flex items-baseline gap-1">
+                <span className="text-xl font-bold text-gray-900 dark:text-white tabular-nums">
+                  {stats.rate}%
+                </span>
+              </div>
+            </div>
           </div>
 
-          {/* Longest streak */}
-          <div className="p-3 bg-gray-50 dark:bg-gray-800/60 rounded-xl border border-gray-200/50 dark:border-gray-700/50">
-            <div className="flex items-center gap-1.5 text-indigo-500 mb-1">
-              <Trophy size={14} />
-              <span className="text-[10px] uppercase font-semibold tracking-wider text-gray-500 dark:text-gray-400">
-                Best Streak
-              </span>
-            </div>
-            <div className="flex items-baseline gap-1">
-              <span className="text-xl font-bold text-gray-900 dark:text-white">
-                {stats.longest}
-              </span>
-              <span className="text-xs text-gray-400">days</span>
-            </div>
-          </div>
-
-          {/* Consistency % */}
-          <div className="p-3 bg-gray-50 dark:bg-gray-800/60 rounded-xl border border-gray-200/50 dark:border-gray-700/50">
-            <div className="flex items-center gap-1.5 text-emerald-500 mb-1">
-              <Percent size={14} />
-              <span className="text-[10px] uppercase font-semibold tracking-wider text-gray-500 dark:text-gray-400">
-                {rangeDays}d Consistency
-              </span>
-            </div>
-            <div className="flex items-baseline gap-1">
-              <span className="text-xl font-bold text-gray-900 dark:text-white">
-                {stats.rate}%
-              </span>
-            </div>
-          </div>
-
-          {/* Total completions */}
-          <div className="p-3 bg-gray-50 dark:bg-gray-800/60 rounded-xl border border-gray-200/50 dark:border-gray-700/50">
-            <div className="flex items-center gap-1.5 text-blue-500 mb-1">
-              <CheckCircle size={14} />
-              <span className="text-[10px] uppercase font-semibold tracking-wider text-gray-500 dark:text-gray-400">
-                Total Done
-              </span>
-            </div>
-            <div className="flex items-baseline gap-1">
-              <span className="text-xl font-bold text-gray-900 dark:text-white">
-                {stats.total}
-              </span>
-              <span className="text-xs text-gray-400">times</span>
-            </div>
+          {/* Smaller secondary line for Longest / Best Streak */}
+          <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-gray-50/70 dark:bg-gray-800/30 border border-gray-200/40 dark:border-gray-800/60 text-xs text-gray-500 dark:text-gray-400">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Trophy size={13} className="text-indigo-500" />
+              <span>Best Streak</span>
+            </span>
+            <span className="font-semibold text-gray-700 dark:text-gray-300 tabular-nums">
+              {stats.longest} {stats.longest === 1 ? 'day' : 'days'}
+            </span>
           </div>
         </div>
 

@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
 import { useAuth } from './useAuth'
 import { todayLocal, addDaysLocal, parseLocalDate, format } from '../lib/dates'
-import { isHabitDue, longestStreak as calculateLongestStreak } from '../lib/habits'
+import { isHabitDue, currentStreak, longestStreak as calculateLongestStreak } from '../lib/habits'
+import { useHabitGraceDays } from './useHabitGraceDays'
 import type { Task, Habit, HabitLog } from '../types'
 
 export type AnalyticsRange = 7 | 30 | 90
@@ -178,9 +179,10 @@ export function useWeeklyCompletionTrend() {
 /** Frequency-aware habit heatmap */
 export function useHabitHeatmap(rangeDays: AnalyticsRange = 30) {
   const { user } = useAuth()
+  const graceDays = useHabitGraceDays()
 
   return useQuery({
-    queryKey: ['analytics', 'habitHeatmap', user?.id, rangeDays],
+    queryKey: ['analytics', 'habitHeatmap', user?.id, rangeDays, graceDays],
     enabled: !!user,
     queryFn: async () => {
       if (!user) return []
@@ -217,9 +219,13 @@ export function useHabitHeatmap(rangeDays: AnalyticsRange = 30) {
       }
 
       const logMap = new Map<string, boolean>()
+      const completedByHabit = new Map<string, string[]>()
       ;(logs as HabitLog[] ?? []).forEach((l) => {
         if (l.completed) {
           logMap.set(`${l.habit_id}_${l.date}`, true)
+          const arr = completedByHabit.get(l.habit_id) ?? []
+          arr.push(l.date)
+          completedByHabit.set(l.habit_id, arr)
         }
       })
 
@@ -233,11 +239,14 @@ export function useHabitHeatmap(rangeDays: AnalyticsRange = 30) {
             completed: isCompleted,
           }
         })
+        const { streak, graceUsed } = currentStreak(h, completedByHabit.get(h.id) ?? [], today, { graceDays })
 
         return {
           id: h.id,
           name: h.name,
           icon: h.icon || '🎯',
+          streak,
+          graceUsed,
           days: dayEntries,
         }
       })
@@ -248,9 +257,10 @@ export function useHabitHeatmap(rangeDays: AnalyticsRange = 30) {
 /** Stat cards & productivity insights */
 export function useAnalyticsSummary(rangeDays: AnalyticsRange = 30) {
   const { user } = useAuth()
+  const graceDays = useHabitGraceDays()
 
   return useQuery({
-    queryKey: ['analytics', 'summary', user?.id, rangeDays],
+    queryKey: ['analytics', 'summary', user?.id, rangeDays, graceDays],
     enabled: !!user,
     queryFn: async () => {
       if (!user) {
@@ -339,7 +349,7 @@ export function useAnalyticsSummary(rangeDays: AnalyticsRange = 30) {
 
       Object.entries(logsByHabit).forEach(([habitId, dates]) => {
         const habit = habitMap.get(habitId) || { frequency: 'daily' }
-        const max = calculateLongestStreak(habit as Habit, dates)
+        const max = calculateLongestStreak(habit as Habit, dates, undefined, undefined, { graceDays })
         if (max > longestStreak) longestStreak = max
       })
 

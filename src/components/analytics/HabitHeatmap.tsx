@@ -50,13 +50,33 @@ export function HabitHeatmap({ rangeDays = 30 }: { rangeDays?: AnalyticsRange })
             <div key={habit.id} className="flex items-center gap-3">
               <Link
                 to="/habits"
-                className="flex items-center gap-2 w-32 shrink-0 group hover:opacity-80 transition-opacity"
+                className="flex items-center justify-between gap-1.5 w-36 sm:w-44 shrink-0 group hover:opacity-80 transition-opacity"
                 title={`Open ${habit.name} details`}
               >
-                <span className="text-base select-none">{habit.icon}</span>
-                <span className="text-xs font-medium text-gray-700 dark:text-gray-300 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
-                  {habit.name}
+                <span className="flex items-center gap-2 min-w-0">
+                  <span className="text-base select-none shrink-0">{habit.icon}</span>
+                  <span className="text-xs font-medium text-gray-700 dark:text-gray-300 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+                    {habit.name}
+                  </span>
                 </span>
+                {(habit.streak ?? 0) > 0 && (
+                  <span
+                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400 shrink-0"
+                    title={
+                      (habit.graceUsed ?? 0) > 0
+                        ? `${habit.streak}-day streak (${habit.graceUsed} grace ${habit.graceUsed === 1 ? 'day' : 'days'} used)`
+                        : `${habit.streak}-day streak`
+                    }
+                    aria-label={
+                      (habit.graceUsed ?? 0) > 0
+                        ? `${habit.streak} day streak, ${habit.graceUsed} grace ${habit.graceUsed === 1 ? 'day' : 'days'} used`
+                        : `${habit.streak} day streak`
+                    }
+                  >
+                    🔥{habit.streak}
+                    {(habit.graceUsed ?? 0) > 0 && <span className="text-[9px]">·g</span>}
+                  </span>
+                )}
               </Link>
 
               <div className="flex-1 flex items-center gap-1 overflow-hidden">

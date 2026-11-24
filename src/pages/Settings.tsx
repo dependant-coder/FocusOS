@@ -17,6 +17,7 @@ import {
   KeyRound,
   Check,
   FileSpreadsheet,
+  Flame,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import PageShell from '../components/layout/PageShell'
@@ -114,13 +115,26 @@ export default function Settings() {
   const [weeklyReminderTime, setWeeklyReminderTime] = useState('18:00')
   const [weeklyReminderDay, setWeeklyReminderDay] = useState(0)
 
+  // Habits settings
+  const [habitGraceDays, setHabitGraceDays] = useState<number>(1)
+
   // "Saved" feedback indicators
   const [profileSaved, setProfileSaved] = useState(false)
   const [notifSaved, setNotifSaved] = useState(false)
+  const [habitsSaved, setHabitsSaved] = useState(false)
 
   // Debounce timers
   const notifTimeTimer = useRef<NodeJS.Timeout | null>(null)
   const weeklyTimeTimer = useRef<NodeJS.Timeout | null>(null)
+  const graceDaysTimer = useRef<NodeJS.Timeout | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (notifTimeTimer.current) clearTimeout(notifTimeTimer.current)
+      if (weeklyTimeTimer.current) clearTimeout(weeklyTimeTimer.current)
+      if (graceDaysTimer.current) clearTimeout(graceDaysTimer.current)
+    }
+  }, [])
 
   // Check hardware and platform push status
   useEffect(() => {
@@ -156,6 +170,9 @@ export default function Settings() {
       setWeeklyReminderOn(profile.weekly_reminder_on ?? true)
       setWeeklyReminderTime(profile.weekly_reminder_time?.slice(0, 5) || '18:00')
       setWeeklyReminderDay(profile.weekly_reminder_day ?? 0)
+      if (typeof profile.habit_grace_days === 'number') {
+        setHabitGraceDays(profile.habit_grace_days)
+      }
     }
   }, [profile])
 
@@ -193,6 +210,18 @@ export default function Settings() {
   const handleDailyQuoteToggle = (checked: boolean) => {
     setShowDailyQuote(checked)
     safeStorage.setItem('focusos_show_quote', String(checked))
+  }
+
+  // Debounced habit grace days (400 ms)
+  const handleHabitGraceDaysChange = (days: number) => {
+    setHabitGraceDays(days)
+    if (graceDaysTimer.current) clearTimeout(graceDaysTimer.current)
+    graceDaysTimer.current = setTimeout(() => {
+      updateProfile.mutate(
+        { habit_grace_days: days },
+        { onSuccess: () => showSavedIndicator(setHabitsSaved) }
+      )
+    }, 400)
   }
 
   // Password reset via Supabase auth
@@ -526,6 +555,78 @@ export default function Settings() {
               onChange={handleDailyQuoteToggle}
               size="sm"
             />
+          </div>
+        </motion.div>
+
+        {/* Habits Section */}
+        <motion.div
+          initial={{ opacity: 0, y: 15 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.06 }}
+          className={sectionClass}
+        >
+          <div className="px-5 py-3 bg-gray-50 dark:bg-gray-800/50 flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              Habits
+            </h2>
+            <AnimatePresence>
+              {habitsSaved && (
+                <motion.span
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0 }}
+                  className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400"
+                >
+                  <Check size={12} />
+                  <span>Saved</span>
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </div>
+          <div className={dividerClass} />
+          <div className="px-5 py-4 space-y-3">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-full bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0">
+                <Flame size={16} />
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-900 dark:text-white">Forgive missed days</p>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Days forgiven per week without breaking streaks (0 = strict)
+                </p>
+              </div>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Forgive missed days per week"
+              className="grid grid-cols-4 gap-2"
+            >
+              {[0, 1, 2, 3].map((days) => {
+                const selected = habitGraceDays === days
+                return (
+                  <button
+                    key={days}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => handleHabitGraceDaysChange(days)}
+                    className={`
+                      flex flex-col items-center justify-center py-2.5 px-2 rounded-xl border-2 text-xs font-semibold transition-all duration-150
+                      ${
+                        selected
+                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 shadow-2xs'
+                          : 'border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400 hover:border-gray-300 dark:hover:border-gray-600'
+                      }
+                    `}
+                  >
+                    <span className="text-sm font-bold">{days}</span>
+                    <span className="text-[10px] font-medium opacity-80">
+                      {days === 0 ? 'strict' : 'per week'}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
           </div>
         </motion.div>
 

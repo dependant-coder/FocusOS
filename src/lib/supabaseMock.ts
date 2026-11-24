@@ -353,6 +353,7 @@ export function createMockSupabaseClient() {
       weekly_reminder_day: 0,
       weekly_reminder_on: true,
       weekly_reminder_time: '18:00:00',
+      habit_grace_days: 1,
       created_at: new Date(Date.now() - 30 * 86400000).toISOString(),
     }
 

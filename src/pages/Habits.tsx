@@ -37,6 +37,7 @@ import {
 import { Check, TrendingUp, Flame, Archive, RefreshCw, Trash2, ChevronDown, ChevronRight } from 'lucide-react'
 import { todayLocal, addDaysLocal } from '../lib/dates'
 import { isHabitDue, completionRate, currentStreak } from '../lib/habits'
+import { useHabitGraceDays } from '../hooks/useHabitGraceDays'
 import { showUndo } from '../lib/undo'
 
 export default function Habits() {
@@ -59,6 +60,7 @@ export default function Habits() {
   const [showArchivedSection, setShowArchivedSection] = useState(false)
 
   const todayStr = todayLocal()
+  const graceDays = useHabitGraceDays()
 
   // Configure DnD sensors
   const sensors = useSensors(
@@ -110,11 +112,11 @@ export default function Habits() {
       const hCompletedDates = logs
         .filter((l) => l.habit_id === h.id && l.completed)
         .map((l) => l.date)
-      const res = currentStreak(h, hCompletedDates, todayStr)
+      const res = currentStreak(h, hCompletedDates, todayStr, { graceDays })
       if (res.streak > best) best = res.streak
     })
     return best
-  }, [habits, logs, todayStr])
+  }, [habits, logs, todayStr, graceDays])
 
   // DnD drag end handler
   const handleDragEnd = (event: DragEndEvent) => {

@@ -5,6 +5,15 @@ import { todayLocal } from '../lib/dates'
 import type { Profile, ProfileUpdate } from '../types'
 import toast from 'react-hot-toast'
 
+export function useHabitGraceDays(): number {
+  const { data: profile } = useProfile()
+  const val = profile?.habit_grace_days
+  if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 3) {
+    return val
+  }
+  return 1
+}
+
 export function useProfile() {
   const { user } = useAuth()
 

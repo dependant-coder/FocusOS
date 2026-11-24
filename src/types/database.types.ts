@@ -151,6 +151,7 @@ export type Database = {
       profiles: {
         Row: {
           created_at: string | null
+          habit_grace_days: number
           id: string
           last_reminder_date: string | null
           last_reset_date: string | null
@@ -167,6 +168,7 @@ export type Database = {
         }
         Insert: {
           created_at?: string | null
+          habit_grace_days?: number
           id: string
           last_reminder_date?: string | null
           last_reset_date?: string | null
@@ -183,6 +185,7 @@ export type Database = {
         }
         Update: {
           created_at?: string | null
+          habit_grace_days?: number
           id?: string
           last_reminder_date?: string | null
           last_reset_date?: string | null

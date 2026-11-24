@@ -25,7 +25,8 @@ import { useHabits, useHabitLogs, useToggleHabitLog } from '../hooks/useHabits'
 import { useFocusTodayStats } from '../hooks/useFocus'
 import { useFocusStore } from '../store/focusStore'
 import { RemoteSessionBanner } from '../components/focus/RemoteSessionBanner'
-import { isHabitDue } from '../lib/habits'
+import { isHabitDue, currentStreak } from '../lib/habits'
+import { useHabitGraceDays } from '../hooks/useHabitGraceDays'
 import { DAILY_QUOTES, PRIORITY_ORDER, type Priority, PRIORITY_CONFIG } from '../lib/constants'
 import { safeStorage } from '../lib/safeStorage'
 import { getGreeting, format, todayLocal, getDayOfYear } from '../lib/dates'
@@ -55,8 +56,9 @@ export default function Home() {
   const { data: allTasks = [] } = useTasks()
 
   const { data: habits = [] } = useHabits()
-  const { data: habitLogs = [] } = useHabitLogs(1)
+  const { data: habitLogs = [] } = useHabitLogs(30)
   const toggleHabitLog = useToggleHabitLog()
+  const graceDays = useHabitGraceDays()
 
   // Profile data for first name
   const { data: profile } = useQuery({
@@ -520,6 +522,13 @@ export default function Home() {
                   : habitLogs.some(
                       (l) => l.habit_id === habit.id && l.date === todayStr && l.completed
                     )
+                const completedDates = habitLogs
+                  .filter((l) => l.habit_id === habit.id && l.completed)
+                  .map((l) => l.date)
+                if (isDone && !completedDates.includes(todayStr)) {
+                  completedDates.push(todayStr)
+                }
+                const { streak, graceUsed } = currentStreak(habit, completedDates, todayStr, { graceDays })
 
                 return (
                   <button
@@ -546,6 +555,24 @@ export default function Home() {
                     <span className="text-[11px] font-medium leading-tight truncate max-w-[68px]">
                       {habit.name}
                     </span>
+                    {streak > 0 && (
+                      <span
+                        className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400"
+                        title={
+                          graceUsed > 0
+                            ? `${streak}-day streak (${graceUsed} grace ${graceUsed === 1 ? 'day' : 'days'} used)`
+                            : `${streak}-day streak`
+                        }
+                        aria-label={
+                          graceUsed > 0
+                            ? `${streak} day streak, ${graceUsed} grace ${graceUsed === 1 ? 'day' : 'days'} used`
+                            : `${streak} day streak`
+                        }
+                      >
+                        🔥 {streak}
+                        {graceUsed > 0 && <span className="text-[9px]">· grace</span>}
+                      </span>
+                    )}
                   </button>
                 )
               })}
