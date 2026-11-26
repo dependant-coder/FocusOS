@@ -17,8 +17,29 @@ export type QuickAddParsed = z.infer<typeof QuickAddParsedSchema>
 
 export type QuickAddField = 'priority' | 'category' | 'course' | 'dueDate' | 'dueTime' | 'estimate'
 
+export type DateOrder = 'dmy' | 'mdy'
+
 export interface ParseQuickAddOptions {
   ignore?: QuickAddField[]
+  dateOrder?: DateOrder
+}
+
+/**
+ * Detects whether the user's locale formats numeric dates as day-first ('dmy')
+ * or month-first ('mdy'). Defaults to 'dmy' if locale cannot be determined.
+ */
+export function detectLocaleDateOrder(): DateOrder {
+  try {
+    const lang = typeof navigator !== 'undefined' ? navigator.language : undefined
+    if (!lang) return 'dmy'
+    const parts = new Intl.DateTimeFormat(lang).formatToParts(new Date(2000, 10, 25))
+    const dayIdx = parts.findIndex((p) => p.type === 'day')
+    const monthIdx = parts.findIndex((p) => p.type === 'month')
+    if (dayIdx === -1 || monthIdx === -1) return 'dmy'
+    return monthIdx < dayIdx ? 'mdy' : 'dmy'
+  } catch {
+    return 'dmy'
+  }
 }
 
 const WEEKDAY_NAMES: Record<string, number> = {
@@ -154,6 +175,7 @@ export function parseQuickAdd(
         : new Date()
     const refTodayStr = localDateString(refDate)
     const ignored = new Set<QuickAddField>(options?.ignore ?? [])
+    const dateOrder: DateOrder = options?.dateOrder ?? detectLocaleDateOrder()
 
     let text = input.trim()
     let priority: Priority | undefined
@@ -356,7 +378,7 @@ export function parseQuickAdd(
         })
       }
 
-      // 5g. Numeric date: 30/10 or 10/30
+      // 5g. Numeric date: 30/10, 10/30, 3/11 (ambiguous dates follow dateOrder / user locale)
       if (!dueDate) {
         const numericDateRegex = new RegExp(
           `(?:^|\\s)(?:${DATE_PREPOSITION_PREFIX}\\s+)?(\\d{1,2})\\/(\\d{1,2})(?=\\s|$)`,
@@ -369,13 +391,19 @@ export function parseQuickAdd(
           let monthIdx: number
           let day: number
           if (n1 > 12 && n2 <= 12) {
-            // DD/MM
+            // Unambiguous DD/MM (e.g. 25/12)
             day = n1
             monthIdx = n2 - 1
-          } else {
-            // MM/DD
+          } else if (n2 > 12 && n1 <= 12) {
+            // Unambiguous MM/DD (e.g. 12/25)
             monthIdx = n1 - 1
             day = n2
+          } else if (dateOrder === 'mdy') {
+            monthIdx = n1 - 1
+            day = n2
+          } else {
+            day = n1
+            monthIdx = n2 - 1
           }
           const resolved = resolveMonthDay(monthIdx, day, refDate)
           if (!resolved) return match
