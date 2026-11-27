@@ -1,8 +1,10 @@
-import { useState, useRef } from 'react'
-import type { Task, Priority, Category, TaskStatus } from '../../types'
+import { useState, useRef, useMemo } from 'react'
+import type { Task, Priority, Category, TaskStatus, Course } from '../../types'
 import { PRIORITY_CONFIG, CATEGORY_CONFIG } from '../../lib/constants'
 import { todayLocal, addDaysLocal, parseLocalDate } from '../../lib/dates'
-import { GraduationCap, Brain, Lightbulb, Pin, BrainCircuit, Zap, Clock, Calendar } from 'lucide-react'
+import { useCourses } from '../../hooks/useCourses'
+import { isCourseRecord, isValidHexColor } from '../../lib/courses'
+import { GraduationCap, Brain, Lightbulb, Pin, BrainCircuit, Zap, Clock, Calendar, BookOpen } from 'lucide-react'
 
 const CATEGORY_ICONS = {
   'graduation-cap': GraduationCap,
@@ -22,6 +24,7 @@ function getNextMonday(): string {
 export interface TaskFormData {
   title: string
   category: Category
+  course_id: string | null
   priority: Priority
   due_date: string | null
   due_time: string | null
@@ -35,14 +38,22 @@ export interface TaskFormData {
 
 interface TaskFormProps {
   initialData?: Partial<Task>
+  courses?: Course[]
   onSubmit: (data: TaskFormData) => void
   onCancel: () => void
   isSubmitting?: boolean
 }
 
-export default function TaskForm({ initialData, onSubmit, onCancel, isSubmitting }: TaskFormProps) {
+export default function TaskForm({ initialData, courses: coursesProp, onSubmit, onCancel, isSubmitting }: TaskFormProps) {
+  const { data: fetchedCourses } = useCourses({ includeArchived: true })
+  const availableCourses = useMemo(() => {
+    const raw = coursesProp ?? (Array.isArray(fetchedCourses) ? fetchedCourses : [])
+    return raw.filter((c): c is Course => isCourseRecord(c) && (!c.archived || c.id === initialData?.course_id))
+  }, [coursesProp, fetchedCourses, initialData?.course_id])
+
   const [title, setTitle] = useState(initialData?.title || '')
   const [category, setCategory] = useState<Category>((initialData?.category as Category) || 'personal')
+  const [courseId, setCourseId] = useState<string>(initialData?.course_id || '')
   const [priority, setPriority] = useState<Priority>((initialData?.priority as Priority) || 'medium')
   const [dueDate, setDueDate] = useState<string>(initialData?.due_date || '')
   const [dueTime, setDueTime] = useState<string>(initialData?.due_time ? initialData.due_time.slice(0, 5) : '')
@@ -73,6 +84,7 @@ export default function TaskForm({ initialData, onSubmit, onCancel, isSubmitting
     onSubmit({
       title: title.trim(),
       category,
+      course_id: courseId || null,
       priority,
       due_date: dueDate || null,
       due_time: dueTime ? (dueTime.length === 5 ? `${dueTime}:00` : dueTime) : null,
@@ -138,6 +150,53 @@ export default function TaskForm({ initialData, onSubmit, onCancel, isSubmitting
             })}
           </div>
         </div>
+
+        {/* Course */}
+        {availableCourses.length > 0 && (
+          <div>
+            <label
+              htmlFor="task-course-select"
+              className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1.5"
+            >
+              <BookOpen size={12} />
+              Course
+            </label>
+            <div className="flex items-center gap-2">
+              {courseId && (() => {
+                const selectedCourse = availableCourses.find((c) => c.id === courseId)
+                if (!selectedCourse) return null
+                const dotColor = isValidHexColor(selectedCourse.color) ? selectedCourse.color : '#6366f1'
+                return (
+                  <span
+                    className="w-3 h-3 rounded-full shrink-0"
+                    style={{ backgroundColor: dotColor }}
+                    aria-hidden="true"
+                  />
+                )
+              })()}
+              <select
+                id="task-course-select"
+                value={courseId}
+                onChange={(e) => {
+                  const nextId = e.target.value
+                  setCourseId(nextId)
+                  if (nextId) {
+                    setCategory('college')
+                  }
+                }}
+                className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-base sm:text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              >
+                <option value="">No course</option>
+                {availableCourses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code ? `${c.code} — ${c.name}` : c.name}
+                    {c.archived ? ' (Archived)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
 
         {/* Priority */}
         <div>

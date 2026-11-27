@@ -22,6 +22,8 @@ const Analytics = lazy(() => import('./pages/Analytics').then((m) => ({ default:
 const Settings = lazy(() => import('./pages/Settings'))
 const Focus = lazy(() => import('./pages/Focus'))
 const FocusRun = lazy(() => import('./pages/FocusRun'))
+const Courses = lazy(() => import('./pages/Courses'))
+const CourseDetail = lazy(() => import('./pages/CourseDetail'))
 const NotFound = lazy(() => import('./pages/NotFound'))
 import { useFocusStore } from './store/focusStore'
 
@@ -131,6 +133,8 @@ export default function App() {
               <Route path="/" element={<PageTransition><Home /></PageTransition>} />
               <Route path="/daily" element={<PageTransition><Daily /></PageTransition>} />
               <Route path="/vault" element={<PageTransition><Vault /></PageTransition>} />
+              <Route path="/courses" element={<PageTransition><Courses /></PageTransition>} />
+              <Route path="/courses/:id" element={<PageTransition><CourseDetail /></PageTransition>} />
               <Route path="/habits" element={<PageTransition><Habits /></PageTransition>} />
               <Route path="/focus" element={<PageTransition><Focus /></PageTransition>} />
               <Route path="/weekly" element={<PageTransition><Weekly /></PageTransition>} />

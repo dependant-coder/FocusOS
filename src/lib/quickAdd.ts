@@ -7,6 +7,7 @@ export const QuickAddParsedSchema = z.object({
   priority: z.enum(['critical', 'high', 'medium', 'low']).optional(),
   category: z.enum(['college', 'personal', 'skill']).optional(),
   courseId: z.string().optional(),
+  courseCode: z.string().optional(),
   dueDate: z.string().optional(), // YYYY-MM-DD
   dueTime: z.string().optional(), // HH:MM:SS
   estimateMin: z.number().int().positive().optional(),
@@ -19,9 +20,22 @@ export type QuickAddField = 'priority' | 'category' | 'course' | 'dueDate' | 'du
 
 export type DateOrder = 'dmy' | 'mdy'
 
+export interface QuickAddCourseOption {
+  id: string
+  code: string | null
+  archived: boolean
+}
+
 export interface ParseQuickAddOptions {
   ignore?: QuickAddField[]
   dateOrder?: DateOrder
+  /**
+   * When provided, `#CODE` tokens are matched case-insensitively against active
+   * (`archived === false`) courses. Matching sets `courseId` to the course's `id`
+   * and `courseCode` to its canonical code; unmatched or archived codes stay as
+   * plain text in the title.
+   */
+  courses?: QuickAddCourseOption[]
 }
 
 /**
@@ -181,6 +195,7 @@ export function parseQuickAdd(
     let priority: Priority | undefined
     let category: Category | undefined
     let courseId: string | undefined
+    let courseCode: string | undefined
     let dueDate: string | undefined
     let dueTime: string | undefined
     let estimateMin: number | undefined
@@ -209,12 +224,30 @@ export function parseQuickAdd(
       })
     }
 
-    // 2b. Course: must start with a letter (e.g. #cs101); #123 stays plain text
+    // 2b. Course: must start with a letter (e.g. #cs101); #123 stays plain text.
+    // When options.courses is provided, match case-insensitively against ACTIVE courses only;
+    // unmatched or archived codes stay verbatim in the title.
     if (!ignored.has('course')) {
+      const providedCourses = options?.courses
       text = text.replace(/(?:^|\s)#([a-z][a-z0-9_-]*)(?=\s|$)/gi, (match, tag: string) => {
         if (courseId !== undefined) return match
         if (CATEGORY_NAMES.has(tag.toLowerCase())) return match
+
+        if (providedCourses !== undefined) {
+          const lower = tag.toLowerCase()
+          const matched = providedCourses.find(
+            (c) => !c.archived && typeof c.code === 'string' && c.code.trim().toLowerCase() === lower
+          )
+          if (!matched) {
+            return match
+          }
+          courseId = matched.id
+          courseCode = matched.code?.trim().toUpperCase() || tag.toUpperCase()
+          return ' '
+        }
+
         courseId = tag.toUpperCase()
+        courseCode = tag.toUpperCase()
         return ' '
       })
     }
@@ -475,6 +508,7 @@ export function parseQuickAdd(
       priority,
       category,
       courseId,
+      courseCode,
       dueDate,
       dueTime,
       estimateMin,

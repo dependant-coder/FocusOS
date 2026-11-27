@@ -38,6 +38,7 @@ export function useTasks(filters?: TaskFilters & { includeDone?: boolean }) {
 
           if (filters?.category) q = q.eq('category', filters.category)
           if (filters?.overdue) q = q.eq('is_overdue', true)
+          if (filters?.courseId) q = q.eq('course_id', filters.courseId)
 
           const { data, error } = await q
             .order('id', { ascending: true })

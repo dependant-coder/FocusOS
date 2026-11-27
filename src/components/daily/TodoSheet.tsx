@@ -1,14 +1,16 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Star, ArrowRight, Trash2 } from 'lucide-react'
 import BottomSheet from '../ui/BottomSheet'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../../hooks/useAuth'
 import { useUpdateTask } from '../../hooks/useTasks'
+import { useCourses } from '../../hooks/useCourses'
+import { isCourseRecord } from '../../lib/courses'
 import { useToggleMustDo, useMoveTodoDate, useDeleteDailyTodo } from '../../hooks/useDailyTodos'
 import { todayLocal, addDaysLocal } from '../../lib/dates'
 import { showUndo } from '../../lib/undo'
 import { PRIORITY_CONFIG, CATEGORY_CONFIG } from '../../lib/constants'
-import type { DailyTodoWithTask, Priority, Category } from '../../types'
+import type { Course, DailyTodoWithTask, Priority, Category } from '../../types'
 
 interface TodoSheetProps {
   isOpen: boolean
@@ -20,6 +22,7 @@ export function TodoSheet({ isOpen, onClose, todo }: TodoSheetProps) {
   const [title, setTitle] = useState('')
   const [priority, setPriority] = useState<Priority>('medium')
   const [category, setCategory] = useState<Category>('personal')
+  const [courseId, setCourseId] = useState<string>('')
   const [description, setDescription] = useState('')
 
   const qc = useQueryClient()
@@ -28,12 +31,21 @@ export function TodoSheet({ isOpen, onClose, todo }: TodoSheetProps) {
   const toggleMustDo = useToggleMustDo()
   const moveTodoDate = useMoveTodoDate()
   const deleteTodo = useDeleteDailyTodo()
+  const { data: rawCourses } = useCourses({ includeArchived: true })
+
+  const availableCourses = useMemo<Course[]>(() => {
+    const arr = Array.isArray(rawCourses) ? rawCourses : []
+    return arr.filter(
+      (c): c is Course => isCourseRecord(c) && (!c.archived || c.id === todo?.tasks?.course_id)
+    )
+  }, [rawCourses, todo?.tasks?.course_id])
 
   useEffect(() => {
     if (todo) {
       setTitle(todo.title)
       setPriority((todo.priority as Priority) || 'medium')
       setCategory((todo.category as Category) || 'personal')
+      setCourseId(todo.tasks?.course_id || '')
       setDescription(todo.tasks?.description || '')
     }
   }, [todo])
@@ -47,6 +59,7 @@ export function TodoSheet({ isOpen, onClose, todo }: TodoSheetProps) {
         title,
         priority,
         category,
+        course_id: courseId || null,
         description: description || null,
       })
     }
@@ -177,6 +190,32 @@ export function TodoSheet({ isOpen, onClose, todo }: TodoSheetProps) {
             </select>
           </div>
         </div>
+
+        {/* Course Picker (when linked to a task) */}
+        {todo.task_id && availableCourses.length > 0 && (
+          <div>
+            <label
+              htmlFor="todo-sheet-course"
+              className="block text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1"
+            >
+              Course
+            </label>
+            <select
+              id="todo-sheet-course"
+              value={courseId}
+              onChange={(e) => setCourseId(e.target.value)}
+              className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="">No course</option>
+              {availableCourses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.code ? `${c.code} — ${c.name}` : c.name}
+                  {c.archived ? ' (Archived)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Description / Notes */}
         <div>

@@ -82,6 +82,7 @@ export function createMockSupabaseClient() {
       {
         id: 'task-1',
         user_id: DEMO_USER_ID,
+        course_id: 'course-cs101',
         title: 'Complete CS 101 Problem Set 3',
         description: 'Implement binary search tree algorithms and edge case unit tests.',
         category: 'college',
@@ -102,12 +103,13 @@ export function createMockSupabaseClient() {
       {
         id: 'task-2',
         user_id: DEMO_USER_ID,
+        course_id: 'course-bio204',
         title: 'Biology 204 Lab Report — Cellular Respiration',
         description: 'Format spectrophotometer charts and draft discussion section.',
         category: 'college',
         priority: 'high',
         status: 'not_started',
-        due_date: addDaysLocal(todayStr, 2),
+        due_date: addDaysLocal(todayStr, 1),
         energy_level: 'medium',
         pin_to_today: false,
         is_overdue: false,
@@ -122,6 +124,7 @@ export function createMockSupabaseClient() {
       {
         id: 'task-3',
         user_id: DEMO_USER_ID,
+        course_id: null,
         title: 'Review React 19 Architecture Patterns',
         description: 'Analyze server actions, useActionState, and compiler optimization rules.',
         category: 'skill',
@@ -142,6 +145,7 @@ export function createMockSupabaseClient() {
       {
         id: 'task-4',
         user_id: DEMO_USER_ID,
+        course_id: null,
         title: 'Schedule Annual Wellness Checkup',
         description: 'Book morning appointment at campus student health center.',
         category: 'personal',
@@ -390,6 +394,103 @@ export function createMockSupabaseClient() {
       },
     ]
 
+    const initialCourses: Database['public']['Tables']['courses']['Row'][] = [
+      {
+        id: 'course-cs101',
+        user_id: DEMO_USER_ID,
+        name: 'Data Structures & Algorithms',
+        code: 'CS101',
+        color: '#6366f1',
+        instructor: 'Prof. Hannah Lin',
+        archived: false,
+        created_at: new Date(Date.now() - 86400000 * 25).toISOString(),
+      },
+      {
+        id: 'course-bio204',
+        user_id: DEMO_USER_ID,
+        name: 'Cellular Biology',
+        code: 'BIO204',
+        color: '#10b981',
+        instructor: 'Dr. Marcus Vance',
+        archived: false,
+        created_at: new Date(Date.now() - 86400000 * 20).toISOString(),
+      },
+    ]
+
+    const initialTimetableSlots: Database['public']['Tables']['timetable_slots']['Row'][] = [
+      {
+        id: 'slot-cs-mon',
+        user_id: DEMO_USER_ID,
+        course_id: 'course-cs101',
+        weekday: 1,
+        start_time: '10:00:00',
+        end_time: '11:15:00',
+        location: 'Gates Hall 204',
+      },
+      {
+        id: 'slot-cs-wed',
+        user_id: DEMO_USER_ID,
+        course_id: 'course-cs101',
+        weekday: 3,
+        start_time: '10:00:00',
+        end_time: '11:15:00',
+        location: 'Gates Hall 204',
+      },
+      {
+        id: 'slot-cs-fri',
+        user_id: DEMO_USER_ID,
+        course_id: 'course-cs101',
+        weekday: 5,
+        start_time: '10:00:00',
+        end_time: '11:15:00',
+        location: 'Gates Hall 204',
+      },
+      {
+        id: 'slot-bio-tue',
+        user_id: DEMO_USER_ID,
+        course_id: 'course-bio204',
+        weekday: 2,
+        start_time: '14:00:00',
+        end_time: '15:30:00',
+        location: 'Life Sciences 110',
+      },
+      {
+        id: 'slot-bio-thu',
+        user_id: DEMO_USER_ID,
+        course_id: 'course-bio204',
+        weekday: 4,
+        start_time: '14:00:00',
+        end_time: '15:30:00',
+        location: 'Life Sciences 110',
+      },
+    ]
+
+    const initialExams: Database['public']['Tables']['exams']['Row'][] = [
+      {
+        id: 'exam-1',
+        user_id: DEMO_USER_ID,
+        course_id: 'course-cs101',
+        title: 'Midterm Exam',
+        exam_date: addDaysLocal(todayStr, 5),
+        exam_time: '09:30:00',
+        location: 'Main Auditorium',
+        weight_pct: 25,
+      },
+      {
+        id: 'exam-2',
+        user_id: DEMO_USER_ID,
+        course_id: 'course-bio204',
+        title: 'Lab Practical',
+        exam_date: addDaysLocal(todayStr, 12),
+        exam_time: null,
+        location: 'Lab 3B',
+        weight_pct: 15,
+      },
+    ]
+
+    setStorage('courses', initialCourses)
+    setStorage('timetable_slots', initialTimetableSlots)
+    setStorage('exams', initialExams)
     setStorage('tasks', initialTasks)
     setStorage('habits', initialHabits)
     setStorage('habit_logs', generateInitialHabitLogs())
@@ -497,6 +598,7 @@ export function createMockSupabaseClient() {
     private filters: Array<(row: Record<string, unknown>) => boolean> = []
     private sorts: Array<{ col: string; asc: boolean }> = []
     private limitCount: number | null = null
+    private rangeBounds: [number, number] | null = null
     private isCountExact = false
     private isHeadOnly = false
     private selectCols = '*'
@@ -514,6 +616,25 @@ export function createMockSupabaseClient() {
 
     eq(col: string, val: unknown) {
       this.filters.push(row => row[col] === val)
+      return this
+    }
+
+    neq(col: string, val: unknown) {
+      this.filters.push(row => row[col] !== val)
+      return this
+    }
+
+    is(col: string, val: unknown) {
+      this.filters.push(row => row[col] === val)
+      return this
+    }
+
+    not(col: string, op: string, val: unknown) {
+      if (op === 'is') {
+        this.filters.push(row => row[col] !== val)
+      } else if (op === 'eq') {
+        this.filters.push(row => row[col] !== val)
+      }
       return this
     }
 
@@ -536,6 +657,20 @@ export function createMockSupabaseClient() {
       return this
     }
 
+    lte(col: string, val: unknown) {
+      this.filters.push(row => {
+        const rowVal = row[col]
+        if (typeof rowVal === 'string' && typeof val === 'string') {
+          return rowVal <= val
+        }
+        if (typeof rowVal === 'number' && typeof val === 'number') {
+          return rowVal <= val
+        }
+        return false
+      })
+      return this
+    }
+
     order(col: string, options?: { ascending?: boolean }) {
       this.sorts.push({ col, asc: options?.ascending !== false })
       return this
@@ -543,6 +678,11 @@ export function createMockSupabaseClient() {
 
     limit(n: number) {
       this.limitCount = n
+      return this
+    }
+
+    range(from: number, to: number) {
+      this.rangeBounds = [from, to]
       return this
     }
 
@@ -556,19 +696,27 @@ export function createMockSupabaseClient() {
 
       const totalCount = rows.length
 
-      // Apply sorting
-      for (const sort of this.sorts) {
+      // Apply sorting (multi-key aware: stable sort from last to first)
+      for (let i = this.sorts.length - 1; i >= 0; i--) {
+        const sort = this.sorts[i]
         rows.sort((a, b) => {
-          const av = String(a[sort.col] ?? '')
-          const bv = String(b[sort.col] ?? '')
-          if (av < bv) return sort.asc ? -1 : 1
-          if (av > bv) return sort.asc ? 1 : -1
+          const av = a[sort.col]
+          const bv = b[sort.col]
+          if (typeof av === 'number' && typeof bv === 'number') {
+            return sort.asc ? av - bv : bv - av
+          }
+          const as = String(av ?? '')
+          const bs = String(bv ?? '')
+          if (as < bs) return sort.asc ? -1 : 1
+          if (as > bs) return sort.asc ? 1 : -1
           return 0
         })
       }
 
-      // Apply limit
-      if (this.limitCount !== null) {
+      // Apply range or limit
+      if (this.rangeBounds !== null) {
+        rows = rows.slice(this.rangeBounds[0], this.rangeBounds[1] + 1)
+      } else if (this.limitCount !== null) {
         rows = rows.slice(0, this.limitCount)
       }
 
@@ -583,8 +731,12 @@ export function createMockSupabaseClient() {
             ...r,
             tasks: matchedTask
               ? {
+                  id: matchedTask.id,
                   description: matchedTask.description ?? null,
                   resources_url: matchedTask.resources_url ?? null,
+                  due_time: matchedTask.due_time ?? null,
+                  estimate_min: matchedTask.estimate_min ?? null,
+                  course_id: matchedTask.course_id ?? null,
                 }
               : null,
           }
@@ -657,6 +809,35 @@ export function createMockSupabaseClient() {
           ...item,
         }
 
+        // DB Unique Index: active course code unique per user (case-insensitive)
+        if (this.table === 'courses') {
+          const archived = Boolean(newItem.archived)
+          const code = typeof newItem.code === 'string' ? newItem.code.trim().toLowerCase() : null
+          if (!archived && code) {
+            const hasConflict = current.some(
+              c =>
+                c.user_id === newItem.user_id &&
+                !c.archived &&
+                typeof c.code === 'string' &&
+                c.code.trim().toLowerCase() === code
+            )
+            if (hasConflict) {
+              const err = {
+                code: '23505',
+                message: 'duplicate key value violates unique constraint "courses_user_code_active_uidx"',
+              }
+              return {
+                select: () => ({
+                  single: async () => ({ data: null, error: err }),
+                  maybeSingle: async () => ({ data: null, error: err }),
+                  then: (res: (val: unknown) => unknown) => Promise.resolve({ data: null, error: err }).then(res),
+                }),
+                then: (res: (val: unknown) => unknown) => Promise.resolve({ data: null, error: err }).then(res),
+              }
+            }
+          }
+        }
+
         // DB Unique Index: at most ONE running/paused session per user
         if (this.table === 'focus_sessions') {
           const status = newItem.status ?? 'running'
@@ -711,6 +892,7 @@ export function createMockSupabaseClient() {
       return {
         select: () => ({
           single: async () => ({ data: inserted[0], error: null }),
+          maybeSingle: async () => ({ data: inserted[0] ?? null, error: null }),
           then: (res: (val: unknown) => unknown) => Promise.resolve({ data: inserted, error: null }).then(res),
         }),
         then: (res: (val: unknown) => unknown) => Promise.resolve({ data: inserted, error: null }).then(res),
@@ -718,96 +900,217 @@ export function createMockSupabaseClient() {
     }
 
     update(updates: Record<string, unknown>) {
-      const current: Record<string, unknown>[] = getStorage(this.table, [])
-      const updatedList: Record<string, unknown>[] = []
+      const table = this.table
+      const filters = [...this.filters]
 
-      const modified = current.map(row => {
-        const matches = this.filters.length === 0 || this.filters.every(f => f(row))
-        if (!matches) return row
+      const executeUpdate = () => {
+        const current: Record<string, unknown>[] = getStorage(table, [])
+        const updatedList: Record<string, unknown>[] = []
 
-        const updated = { ...row, ...updates, updated_at: new Date().toISOString() }
-        updatedList.push(updated)
-
-        // Trigger simulation: daily todo toggle syncs with tasks
-        if (this.table === 'daily_todos' && 'done' in updates && row.task_id) {
-          const allTasks: Record<string, unknown>[] = getStorage('tasks', [])
-          const taskIdx = allTasks.findIndex(t => t.id === row.task_id)
-          if (taskIdx >= 0) {
-            allTasks[taskIdx].status = updates.done ? 'done' : 'in_progress'
-            setStorage('tasks', allTasks)
-            notifyChannels('tasks')
-          }
-        }
-
-        // Trigger simulation: task pin syncs with daily_todos
-        if (this.table === 'tasks' && 'pin_to_today' in updates) {
-          const daily: Record<string, unknown>[] = getStorage('daily_todos', [])
-          if (updates.pin_to_today) {
-            if (!daily.some(d => d.task_id === row.id && d.date === todayStr)) {
-              daily.push({
-                id: `dt-${row.id}`,
-                user_id: row.user_id,
-                task_id: row.id,
-                habit_id: null,
-                title: row.title,
-                type: 'pinned',
-                category: row.category,
-                priority: row.priority,
-                done: false,
-                date: todayStr,
-                carry_over: false,
-                created_at: new Date().toISOString(),
-              })
+        if (table === 'courses') {
+          for (const row of current) {
+            const matches = filters.length === 0 || filters.every(f => f(row))
+            if (!matches) continue
+            const candidate = { ...row, ...updates }
+            const archived = Boolean(candidate.archived)
+            const code = typeof candidate.code === 'string' ? candidate.code.trim().toLowerCase() : null
+            if (!archived && code) {
+              const hasConflict = current.some(
+                c =>
+                  c.id !== row.id &&
+                  c.user_id === candidate.user_id &&
+                  !c.archived &&
+                  typeof c.code === 'string' &&
+                  c.code.trim().toLowerCase() === code
+              )
+              if (hasConflict) {
+                return {
+                  data: null,
+                  error: {
+                    code: '23505',
+                    message: 'duplicate key value violates unique constraint "courses_user_code_active_uidx"',
+                  },
+                }
+              }
             }
-          } else {
-            const filtered = daily.filter(d => !(d.task_id === row.id && d.date === todayStr))
-            setStorage('daily_todos', filtered)
           }
-          setStorage('daily_todos', daily)
-          notifyChannels('daily_todos')
         }
 
-        return updated
-      })
+        const modified = current.map(row => {
+          const matches = filters.length === 0 || filters.every(f => f(row))
+          if (!matches) return row
 
-      // If weekly review did not exist when updated, upsert it
-      if (this.table === 'weekly_reviews' && updatedList.length === 0 && updates) {
-        const newReview = {
-          id: `wr-${Date.now()}`,
-          tasks_completed: 0,
-          tasks_missed: 0,
-          completion_rate: 0,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          ...updates,
+          const updated = { ...row, ...updates, updated_at: new Date().toISOString() }
+          updatedList.push(updated)
+
+          // Trigger simulation: daily todo toggle syncs with tasks
+          if (table === 'daily_todos' && 'done' in updates && row.task_id) {
+            const allTasks: Record<string, unknown>[] = getStorage('tasks', [])
+            const taskIdx = allTasks.findIndex(t => t.id === row.task_id)
+            if (taskIdx >= 0) {
+              allTasks[taskIdx].status = updates.done ? 'done' : 'in_progress'
+              setStorage('tasks', allTasks)
+              notifyChannels('tasks')
+            }
+          }
+
+          // Trigger simulation: task pin syncs with daily_todos
+          if (table === 'tasks' && 'pin_to_today' in updates) {
+            const daily: Record<string, unknown>[] = getStorage('daily_todos', [])
+            if (updates.pin_to_today) {
+              if (!daily.some(d => d.task_id === row.id && d.date === todayStr)) {
+                daily.push({
+                  id: `dt-${row.id}`,
+                  user_id: row.user_id,
+                  task_id: row.id,
+                  habit_id: null,
+                  title: row.title,
+                  type: 'pinned',
+                  category: row.category,
+                  priority: row.priority,
+                  done: false,
+                  date: todayStr,
+                  carry_over: false,
+                  created_at: new Date().toISOString(),
+                })
+                setStorage('daily_todos', daily)
+              }
+            } else {
+              const filtered = daily.filter(d => !(d.task_id === row.id && d.date === todayStr))
+              setStorage('daily_todos', filtered)
+            }
+            notifyChannels('daily_todos')
+          }
+
+          return updated
+        })
+
+        // If weekly review did not exist when updated, upsert it
+        if (table === 'weekly_reviews' && updatedList.length === 0 && updates) {
+          const newReview = {
+            id: `wr-${Date.now()}`,
+            tasks_completed: 0,
+            tasks_missed: 0,
+            completion_rate: 0,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            ...updates,
+          }
+          modified.push(newReview)
+          updatedList.push(newReview)
         }
-        modified.push(newReview)
-        updatedList.push(newReview)
+
+        setStorage(table, modified)
+        notifyChannels(table)
+        return { data: updatedList, error: null }
       }
 
-      setStorage(this.table, modified)
-      notifyChannels(this.table)
-
-      return {
-        eq: this.eq.bind(this),
-        select: () => ({
-          single: async () => ({ data: updatedList[0] || null, error: null }),
-          then: (res: (val: unknown) => unknown) => Promise.resolve({ data: updatedList, error: null }).then(res),
-        }),
-        then: (res: (val: unknown) => unknown) => Promise.resolve({ data: updatedList, error: null }).then(res),
+      const builder = {
+        eq(col: string, val: unknown) {
+          filters.push(row => row[col] === val)
+          return builder
+        },
+        in(col: string, values: unknown[]) {
+          filters.push(row => values.includes(row[col]))
+          return builder
+        },
+        select() {
+          return {
+            single: async () => {
+              const res = executeUpdate()
+              if (res.error) return { data: null, error: res.error }
+              return { data: res.data?.[0] || null, error: null }
+            },
+            maybeSingle: async () => {
+              const res = executeUpdate()
+              if (res.error) return { data: null, error: res.error }
+              return { data: res.data?.[0] || null, error: null }
+            },
+            then: (resFn: (val: unknown) => unknown) => Promise.resolve(executeUpdate()).then(resFn),
+          }
+        },
+        then: (resFn: (val: unknown) => unknown) => Promise.resolve(executeUpdate()).then(resFn),
       }
+      return builder
     }
 
     delete() {
-      return {
-        eq: (col: string, val: unknown) => {
-          const current: Record<string, unknown>[] = getStorage(this.table, [])
-          const kept = current.filter(row => row[col] !== val)
-          setStorage(this.table, kept)
-          notifyChannels(this.table)
-          return Promise.resolve({ error: null })
+      const table = this.table
+      const filters: Array<(row: Record<string, unknown>) => boolean> = [...this.filters]
+
+      const executeDelete = () => {
+        const current: Record<string, unknown>[] = getStorage(table, [])
+        const removed: Record<string, unknown>[] = []
+        const kept = current.filter(row => {
+          const matches = filters.length > 0 && filters.every(f => f(row))
+          if (matches) {
+            removed.push(row)
+            return false
+          }
+          return true
+        })
+
+        setStorage(table, kept)
+        notifyChannels(table)
+
+        // Simulate FK cascades when deleting courses:
+        // timetable_slots ON DELETE CASCADE; exams.course_id & tasks.course_id ON DELETE SET NULL
+        if (table === 'courses' && removed.length > 0) {
+          const removedIds = new Set(removed.map(r => r.id))
+
+          const slots: Record<string, unknown>[] = getStorage('timetable_slots', [])
+          setStorage('timetable_slots', slots.filter(s => !removedIds.has(s.course_id)))
+          notifyChannels('timetable_slots')
+
+          const exams: Record<string, unknown>[] = getStorage('exams', [])
+          setStorage(
+            'exams',
+            exams.map(e => (removedIds.has(e.course_id) ? { ...e, course_id: null } : e))
+          )
+          notifyChannels('exams')
+
+          const tasks: Record<string, unknown>[] = getStorage('tasks', [])
+          setStorage(
+            'tasks',
+            tasks.map(t => (removedIds.has(t.course_id) ? { ...t, course_id: null } : t))
+          )
+          notifyChannels('tasks')
+        }
+
+        return { error: null }
+      }
+
+      const builder = {
+        eq(col: string, val: unknown) {
+          filters.push(row => row[col] === val)
+          return builder
+        },
+        neq(col: string, val: unknown) {
+          filters.push(row => row[col] !== val)
+          return builder
+        },
+        is(col: string, val: unknown) {
+          filters.push(row => row[col] === val)
+          return builder
+        },
+        in(col: string, values: unknown[]) {
+          filters.push(row => values.includes(row[col]))
+          return builder
+        },
+        lte(col: string, val: unknown) {
+          filters.push(row => {
+            const rv = row[col]
+            if (typeof rv === 'string' && typeof val === 'string') return rv <= val
+            if (typeof rv === 'number' && typeof val === 'number') return rv <= val
+            return false
+          })
+          return builder
+        },
+        then(resFn: (val: unknown) => unknown) {
+          return Promise.resolve(executeDelete()).then(resFn)
         },
       }
+      return builder
     }
 
     upsert(record: Record<string, unknown>, options?: { onConflict?: string }) {

@@ -14,23 +14,37 @@ import {
   ChevronRight,
   Plus,
   Timer,
+  BookOpen,
+  GraduationCap,
+  MapPin,
 } from 'lucide-react'
 import PageShell from '../components/layout/PageShell'
 import ProgressRing from '../components/daily/ProgressRing'
 import { CheckboxRing } from '../components/ui/CheckboxRing'
+import CourseBadge from '../components/courses/CourseBadge'
 import { useAuth } from '../hooks/useAuth'
 import { useDailyTodos, useToggleDailyTodo } from '../hooks/useDailyTodos'
 import { useTasks } from '../hooks/useTasks'
 import { useHabits, useHabitLogs, useToggleHabitLog } from '../hooks/useHabits'
+import { useCourses, useTimetableSlots, useExams } from '../hooks/useCourses'
 import { useFocusTodayStats } from '../hooks/useFocus'
 import { useFocusStore } from '../store/focusStore'
 import { RemoteSessionBanner } from '../components/focus/RemoteSessionBanner'
 import { isHabitDue, currentStreak } from '../lib/habits'
 import { useHabitGraceDays } from '../hooks/useHabitGraceDays'
+import {
+  formatExamCountdown,
+  formatTimeShort,
+  getNearestExam,
+  getNextClassToday,
+  getTasksDueWithin48Hours,
+  isCourseRecord,
+} from '../lib/courses'
 import { DAILY_QUOTES, PRIORITY_ORDER, type Priority, PRIORITY_CONFIG } from '../lib/constants'
 import { safeStorage } from '../lib/safeStorage'
-import { getGreeting, format, todayLocal, getDayOfYear } from '../lib/dates'
+import { getGreeting, format, todayLocal, getDayOfYear, getDateLabel, formatShortDate } from '../lib/dates'
 import { supabase } from '../lib/supabase'
+import type { Course, Exam, TimetableSlot } from '../types'
 
 export default function Home() {
   const { user } = useAuth()
@@ -59,6 +73,18 @@ export default function Home() {
   const { data: habitLogs = [] } = useHabitLogs(30)
   const toggleHabitLog = useToggleHabitLog()
   const graceDays = useHabitGraceDays()
+
+  const { data: rawCourses } = useCourses({ includeArchived: true })
+  const { data: rawSlots } = useTimetableSlots()
+  const { data: rawExams } = useExams()
+
+  const courses = useMemo<Course[]>(() => {
+    const arr = Array.isArray(rawCourses) ? rawCourses : []
+    return arr.filter(isCourseRecord)
+  }, [rawCourses])
+  const slots = useMemo<TimetableSlot[]>(() => (Array.isArray(rawSlots) ? rawSlots : []), [rawSlots])
+  const exams = useMemo<Exam[]>(() => (Array.isArray(rawExams) ? rawExams : []), [rawExams])
+  const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses])
 
   // Profile data for first name
   const { data: profile } = useQuery({
@@ -153,6 +179,20 @@ export default function Home() {
       })
       .slice(0, 3)
   }, [todos])
+
+  // Upcoming: next class today in local time, nearest exam countdown, tasks due within 48h
+  const upcomingData = useMemo(() => {
+    const now = new Date()
+    const nextClass = getNextClassToday(slots, courses, now)
+    const nearestExam = getNearestExam(exams, courses, now)
+    const dueWithin48h = getTasksDueWithin48Hours(allTasks ?? [], now)
+    return {
+      nextClass,
+      nearestExam,
+      dueWithin48h,
+      hasAny: Boolean(nextClass || nearestExam || dueWithin48h.length > 0),
+    }
+  }, [slots, courses, exams, allTasks])
 
   // Habit toggle handler
   const handleToggleHabit = (habitId: string, currentDone: boolean) => {
@@ -447,12 +487,16 @@ export default function Home() {
                         </div>
 
                         {/* Badges */}
-                        <div className="flex items-center gap-2 mt-1 text-[11px] text-gray-500 dark:text-gray-400">
+                        <div className="flex items-center gap-2 flex-wrap mt-1 text-[11px] text-gray-500 dark:text-gray-400">
                           <span
                             className="inline-block w-1.5 h-1.5 rounded-full"
                             style={{ backgroundColor: pColor }}
                           />
                           <span className="capitalize">{priority}</span>
+
+                          {item.tasks?.course_id && courseMap.get(item.tasks.course_id) && (
+                            <CourseBadge course={courseMap.get(item.tasks.course_id)!} size="xs" />
+                          )}
 
                           {item.tasks?.due_time && (
                             <span className="flex items-center gap-1 font-mono text-[10px] bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">
@@ -498,6 +542,152 @@ export default function Home() {
             </div>
           )}
         </div>
+
+        {/* 4b. Upcoming (Next class today, nearest exam countdown, tasks due within 48h) */}
+        {upcomingData.hasAny && (
+          <section aria-labelledby="section-upcoming" className="space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <h2
+                id="section-upcoming"
+                className="font-bold text-gray-900 dark:text-white uppercase tracking-wider text-xs"
+              >
+                Upcoming
+              </h2>
+              <Link
+                to="/courses"
+                className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300"
+              >
+                Courses
+              </Link>
+            </div>
+
+            <div className="space-y-2">
+              {/* Next class today */}
+              {upcomingData.nextClass && (
+                <Link
+                  to={`/courses/${upcomingData.nextClass.course.id}`}
+                  className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 hover:border-gray-200 dark:hover:border-gray-700 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                      <BookOpen size={17} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">
+                          {upcomingData.nextClass.status === 'in_progress' ? 'In class now' : 'Next class today'}
+                        </span>
+                        <CourseBadge course={upcomingData.nextClass.course} size="xs" />
+                      </div>
+                      <p className="text-sm font-semibold text-gray-900 dark:text-white truncate mt-0.5">
+                        {upcomingData.nextClass.course.name}
+                      </p>
+                      <div className="flex items-center gap-2.5 text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock size={11} />
+                          {formatTimeShort(upcomingData.nextClass.slot.start_time)}–{formatTimeShort(upcomingData.nextClass.slot.end_time)}
+                        </span>
+                        {upcomingData.nextClass.slot.location && (
+                          <span className="inline-flex items-center gap-1 truncate">
+                            <MapPin size={11} />
+                            {upcomingData.nextClass.slot.location}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight size={16} className="text-gray-400 shrink-0" />
+                </Link>
+              )}
+
+              {/* Nearest exam countdown */}
+              {upcomingData.nearestExam && (
+                <Link
+                  to={
+                    upcomingData.nearestExam.course
+                      ? `/courses/${upcomingData.nearestExam.course.id}`
+                      : '/courses'
+                  }
+                  className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 hover:border-gray-200 dark:hover:border-gray-700 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                      <GraduationCap size={17} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">
+                          Nearest exam
+                        </span>
+                        {upcomingData.nearestExam.course && (
+                          <CourseBadge course={upcomingData.nearestExam.course} size="xs" />
+                        )}
+                      </div>
+                      <p className="text-sm font-semibold text-gray-900 dark:text-white truncate mt-0.5">
+                        {upcomingData.nearestExam.exam.title}
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                        {formatShortDate(upcomingData.nearestExam.exam.exam_date)}
+                        {upcomingData.nearestExam.exam.exam_time
+                          ? ` · ${formatTimeShort(upcomingData.nearestExam.exam.exam_time)}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0 ${
+                      upcomingData.nearestExam.daysUntil <= 2
+                        ? 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400'
+                        : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {formatExamCountdown(upcomingData.nearestExam.daysUntil)}
+                  </span>
+                </Link>
+              )}
+
+              {/* Tasks due within 48h */}
+              {upcomingData.dueWithin48h.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                      Due within 48h ({upcomingData.dueWithin48h.length})
+                    </span>
+                    <Link
+                      to="/vault"
+                      className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                    >
+                      All tasks
+                    </Link>
+                  </div>
+                  <div className="space-y-1.5">
+                    {upcomingData.dueWithin48h.slice(0, 3).map((task) => {
+                      const taskCourse = task.course_id ? courseMap.get(task.course_id) : null
+                      return (
+                        <Link
+                          key={task.id}
+                          to={taskCourse ? `/courses/${taskCourse.id}` : '/vault'}
+                          className="flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800/60 transition-colors"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-xs font-medium text-gray-900 dark:text-white truncate">
+                              {task.title}
+                            </span>
+                            {taskCourse && <CourseBadge course={taskCourse} size="xs" />}
+                          </div>
+                          <span className="text-[11px] text-gray-500 dark:text-gray-400 shrink-0">
+                            {getDateLabel(task.due_date)}
+                            {task.due_time ? ` ${task.due_time.slice(0, 5)}` : ''}
+                          </span>
+                        </Link>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
 
         {/* 5. Habits Due Today */}
         <div className="space-y-2.5">

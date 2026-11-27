@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import PageShell from '../components/layout/PageShell'
 import DailyTodoCard from '../components/daily/DailyTodoCard'
@@ -7,6 +7,7 @@ import { PlanDaySheet } from '../components/daily/PlanDaySheet'
 import { TodoSheet } from '../components/daily/TodoSheet'
 import { EmptyState } from '../components/ui/EmptyState'
 import { QuickAddBar, type QuickAddBarHandle } from '../components/daily/QuickAddBar'
+import TodaysClassesStrip from '../components/courses/TodaysClassesStrip'
 import { DailySkeleton } from '../components/ui/Skeleton'
 import {
   useDailyTodos,
@@ -15,6 +16,8 @@ import {
   useToggleMustDo,
   useMoveTodoDate,
 } from '../hooks/useDailyTodos'
+import { useCourses, useTimetableSlots } from '../hooks/useCourses'
+import { isCourseRecord } from '../lib/courses'
 import { showUndo } from '../lib/undo'
 import { todayLocal, addDaysLocal } from '../lib/dates'
 import { PRIORITY_ORDER } from '../lib/constants'
@@ -31,17 +34,28 @@ import {
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../hooks/useAuth'
-import type { DailyTodoWithTask } from '../types'
+import type { Course, DailyTodoWithTask, TimetableSlot } from '../types'
 import toast from 'react-hot-toast'
 
 export default function Daily() {
   const { user } = useAuth()
   const qc = useQueryClient()
   const { data: rawTodos = [], isLoading } = useDailyTodos()
+  const { data: rawCourses } = useCourses({ includeArchived: true })
+  const { data: rawSlots } = useTimetableSlots()
   const toggleTodo = useToggleDailyTodo()
   const deleteTodo = useDeleteDailyTodo()
   const toggleMustDo = useToggleMustDo()
   const moveTodoDate = useMoveTodoDate()
+
+  const courses = useMemo<Course[]>(() => {
+    const arr = Array.isArray(rawCourses) ? rawCourses : []
+    return arr.filter(isCourseRecord)
+  }, [rawCourses])
+  const slots = useMemo<TimetableSlot[]>(() => {
+    return Array.isArray(rawSlots) ? rawSlots : []
+  }, [rawSlots])
+  const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses])
 
   const quickAddRef = useRef<QuickAddBarHandle>(null)
   const [isPlanOpen, setIsPlanOpen] = useState(false)
@@ -52,7 +66,7 @@ export default function Daily() {
   const prefersReducedMotion = useReducedMotion()
   const todayKey = todayLocal()
 
-  const todos = rawTodos as DailyTodoWithTask[]
+  const todos = (rawTodos ?? []) as DailyTodoWithTask[]
 
   // Separate todos into sections
   const mustDos = todos.filter((t) => t.must_do && !t.done)
@@ -196,6 +210,11 @@ export default function Daily() {
         <QuickAddBar ref={quickAddRef} />
       </div>
 
+      {/* Read-only strip of today's classes */}
+      <div className="px-4 mb-4">
+        <TodaysClassesStrip slots={slots} courses={courses} />
+      </div>
+
       {/* Content */}
       {isLoading ? (
         <DailySkeleton />
@@ -228,6 +247,7 @@ export default function Daily() {
                     <DailyTodoCard
                       key={todo.id}
                       todo={todo}
+                      course={todo.tasks?.course_id ? courseMap.get(todo.tasks.course_id) ?? null : null}
                       onToggle={(id, done) => toggleTodo.mutate({ id, done })}
                       onDelete={() => handleDelete(todo)}
                       onTap={() => setSelectedTodo(todo)}
@@ -258,6 +278,7 @@ export default function Daily() {
                     <DailyTodoCard
                       key={todo.id}
                       todo={todo}
+                      course={todo.tasks?.course_id ? courseMap.get(todo.tasks.course_id) ?? null : null}
                       onToggle={(id, done) => toggleTodo.mutate({ id, done })}
                       onDelete={() => handleDelete(todo)}
                       onTap={() => setSelectedTodo(todo)}
@@ -318,6 +339,7 @@ export default function Daily() {
                     <DailyTodoCard
                       key={todo.id}
                       todo={todo}
+                      course={todo.tasks?.course_id ? courseMap.get(todo.tasks.course_id) ?? null : null}
                       onToggle={(id, done) => toggleTodo.mutate({ id, done })}
                       onDelete={() => handleDelete(todo)}
                       onTap={() => setSelectedTodo(todo)}
@@ -363,6 +385,7 @@ export default function Daily() {
                       <DailyTodoCard
                         key={todo.id}
                         todo={todo}
+                        course={todo.tasks?.course_id ? courseMap.get(todo.tasks.course_id) ?? null : null}
                         onToggle={(id, done) => toggleTodo.mutate({ id, done })}
                         onDelete={() => handleDelete(todo)}
                         onTap={() => setSelectedTodo(todo)}

@@ -1,14 +1,16 @@
 import { useSafeNavigate } from '../../lib/safeNavigate'
-import type { Task, Priority, Category, TaskStatus } from '../../types'
+import type { Task, Priority, Category, TaskStatus, Course } from '../../types'
 import PriorityBadge from './PriorityBadge'
 import CategoryBadge from './CategoryBadge'
 import StatusBadge from './StatusBadge'
 import DateChip from './DateChip'
 import { OverdueBadge } from './OverdueBadge'
+import CourseBadge from '../courses/CourseBadge'
 import { Check, Pin, Plus, Clock, BrainCircuit, Zap, Play } from 'lucide-react'
 
 interface TaskCardProps {
   task: Task
+  course?: Course | null
   onPin: (id: string, pinned: boolean) => void
   onTap: (task: Task) => void
   onToggleComplete?: (task: Task) => void
@@ -28,6 +30,7 @@ function formatEstimate(min: number | null | undefined): string | null {
 
 export default function TaskCard({
   task,
+  course,
   onPin,
   onTap,
   onToggleComplete,
@@ -178,10 +181,11 @@ export default function TaskCard({
           )}
         </div>
 
-        {/* Metadata row: Priority, Category, Status, Due date/time, Estimate, Overdue, Type */}
+        {/* Metadata row: Priority, Category, Course, Status, Due date/time, Estimate, Overdue, Type */}
         <div className="flex items-center gap-1.5 flex-wrap mt-3 pt-2 border-t border-gray-100/80 dark:border-gray-800/60">
           <PriorityBadge priority={priority} />
           <CategoryBadge category={task.category as Category} />
+          {course && <CourseBadge course={course} size="xs" />}
           {task.status !== 'not_started' && <StatusBadge status={task.status as TaskStatus} />}
 
           {task.due_date && <DateChip date={task.due_date} dueTime={task.due_time} />}

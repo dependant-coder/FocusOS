@@ -17,6 +17,15 @@ export type FocusSessionInsert = Database['public']['Tables']['focus_sessions'][
 export type FocusSessionUpdate = Database['public']['Tables']['focus_sessions']['Update']
 export type FocusKind = 'focus' | 'break'
 export type FocusStatus = 'running' | 'paused' | 'completed' | 'stopped'
+export type Course = Database['public']['Tables']['courses']['Row']
+export type CourseInsert = Database['public']['Tables']['courses']['Insert']
+export type CourseUpdate = Database['public']['Tables']['courses']['Update']
+export type TimetableSlot = Database['public']['Tables']['timetable_slots']['Row']
+export type TimetableSlotInsert = Database['public']['Tables']['timetable_slots']['Insert']
+export type TimetableSlotUpdate = Database['public']['Tables']['timetable_slots']['Update']
+export type Exam = Database['public']['Tables']['exams']['Row']
+export type ExamInsert = Database['public']['Tables']['exams']['Insert']
+export type ExamUpdate = Database['public']['Tables']['exams']['Update']
 
 // Enum types
 export type Priority = 'critical' | 'high' | 'medium' | 'low'
@@ -34,6 +43,7 @@ export type DailyTodoWithTask = DailyTodo & {
     resources_url: string | null
     due_time?: string | null
     estimate_min?: number | null
+    course_id?: string | null
   } | null
 }
 
@@ -42,6 +52,7 @@ export interface TaskFilters {
   category?: Category
   overdue?: boolean
   status?: TaskStatus
+  courseId?: string
 }
 
 export type SortField = 'priority' | 'due_date' | 'created_at'

@@ -3,9 +3,10 @@ import { motion } from 'framer-motion'
 import { useSafeNavigate } from '../../lib/safeNavigate'
 import { CheckboxRing } from '../ui/CheckboxRing'
 import { SwipeableItem } from './SwipeableItem'
-import type { DailyTodoWithTask, Priority, Category } from '../../types'
+import type { DailyTodoWithTask, Priority, Category, Course } from '../../types'
 import PriorityBadge from '../tasks/PriorityBadge'
 import CategoryBadge from '../tasks/CategoryBadge'
+import CourseBadge from '../courses/CourseBadge'
 import {
   CornerDownRight,
   Link as LinkIcon,
@@ -23,6 +24,7 @@ import {
 
 interface DailyTodoCardProps {
   todo: DailyTodoWithTask
+  course?: Course | null
   onToggle: (id: string, done: boolean) => void
   onDelete: (id: string) => void
   onTap?: (todo: DailyTodoWithTask) => void
@@ -32,6 +34,7 @@ interface DailyTodoCardProps {
 
 export default function DailyTodoCard({
   todo,
+  course,
   onToggle,
   onDelete,
   onTap,
@@ -265,6 +268,7 @@ export default function DailyTodoCard({
             <div className="flex items-center gap-1.5 flex-wrap mt-2">
               {todo.priority && <PriorityBadge priority={todo.priority as Priority} size="sm" />}
               {todo.category && <CategoryBadge category={todo.category as Category} size="sm" />}
+              {course && <CourseBadge course={course} size="xs" />}
 
               {/* Carried over badge */}
               {todo.carry_over && (

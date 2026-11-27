@@ -92,6 +92,36 @@ export function useRealtimeSync(userId?: string | null) {
         },
         () => scheduleInvalidations(['weekly'])
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'courses',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => scheduleInvalidations(['courses', 'timetable_slots', 'exams', 'tasks'])
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'timetable_slots',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => scheduleInvalidations(['timetable_slots'])
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'exams',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => scheduleInvalidations(['exams'])
+      )
       .subscribe()
 
     return () => {

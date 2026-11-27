@@ -14,6 +14,118 @@ export type Database = {
   }
   public: {
     Tables: {
+      courses: {
+        Row: {
+          archived: boolean
+          code: string | null
+          color: string
+          created_at: string
+          id: string
+          instructor: string | null
+          name: string
+          user_id: string
+        }
+        Insert: {
+          archived?: boolean
+          code?: string | null
+          color?: string
+          created_at?: string
+          id?: string
+          instructor?: string | null
+          name: string
+          user_id?: string
+        }
+        Update: {
+          archived?: boolean
+          code?: string | null
+          color?: string
+          created_at?: string
+          id?: string
+          instructor?: string | null
+          name?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      exams: {
+        Row: {
+          course_id: string | null
+          exam_date: string
+          exam_time: string | null
+          id: string
+          location: string | null
+          title: string
+          user_id: string
+          weight_pct: number | null
+        }
+        Insert: {
+          course_id?: string | null
+          exam_date: string
+          exam_time?: string | null
+          id?: string
+          location?: string | null
+          title: string
+          user_id?: string
+          weight_pct?: number | null
+        }
+        Update: {
+          course_id?: string | null
+          exam_date?: string
+          exam_time?: string | null
+          id?: string
+          location?: string | null
+          title?: string
+          user_id?: string
+          weight_pct?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "exams_same_owner"
+            columns: ["user_id", "course_id"]
+            isOneToOne: false
+            referencedRelation: "courses"
+            referencedColumns: ["user_id", "id"]
+          },
+        ]
+      }
+      timetable_slots: {
+        Row: {
+          course_id: string
+          end_time: string
+          id: string
+          location: string | null
+          start_time: string
+          user_id: string
+          weekday: number
+        }
+        Insert: {
+          course_id: string
+          end_time: string
+          id?: string
+          location?: string | null
+          start_time: string
+          user_id?: string
+          weekday: number
+        }
+        Update: {
+          course_id?: string
+          end_time?: string
+          id?: string
+          location?: string | null
+          start_time?: string
+          user_id?: string
+          weekday?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "timetable_slots_same_owner"
+            columns: ["user_id", "course_id"]
+            isOneToOne: false
+            referencedRelation: "courses"
+            referencedColumns: ["user_id", "id"]
+          },
+        ]
+      }
       daily_todos: {
         Row: {
           carry_count: number
@@ -237,6 +349,7 @@ export type Database = {
           auto_escalate: boolean
           category: string
           completed_at: string | null
+          course_id: string | null
           created_at: string | null
           description: string | null
           due_date: string | null
@@ -257,6 +370,7 @@ export type Database = {
           auto_escalate?: boolean
           category?: string
           completed_at?: string | null
+          course_id?: string | null
           created_at?: string | null
           description?: string | null
           due_date?: string | null
@@ -277,6 +391,7 @@ export type Database = {
           auto_escalate?: boolean
           category?: string
           completed_at?: string | null
+          course_id?: string | null
           created_at?: string | null
           description?: string | null
           due_date?: string | null
@@ -293,7 +408,15 @@ export type Database = {
           updated_at?: string | null
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "tasks_course_same_owner"
+            columns: ["user_id", "course_id"]
+            isOneToOne: false
+            referencedRelation: "courses"
+            referencedColumns: ["user_id", "id"]
+          },
+        ]
       }
       weekly_reviews: {
         Row: {

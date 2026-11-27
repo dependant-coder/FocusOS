@@ -1,12 +1,14 @@
-import { useState, useRef, useImperativeHandle, forwardRef } from 'react'
+import { useState, useRef, useImperativeHandle, forwardRef, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useCreateAdhocTodo } from '../../hooks/useDailyTodos'
 import { useCreateTask } from '../../hooks/useTasks'
+import { useCourses } from '../../hooks/useCourses'
+import { isCourseRecord, isValidHexColor } from '../../lib/courses'
 import { parseQuickAdd, type QuickAddField } from '../../lib/quickAdd'
 import { PRIORITY_CONFIG } from '../../lib/constants'
 import { getDateLabel } from '../../lib/dates'
-import type { Priority } from '../../types'
-import { Plus, ArrowRight, Sparkles, Calendar, Clock, Timer, X } from 'lucide-react'
+import type { Course, Priority } from '../../types'
+import { Plus, ArrowRight, Sparkles, Calendar, Clock, Timer, X, BookOpen } from 'lucide-react'
 
 export interface QuickAddBarHandle {
   focus: () => void
@@ -16,9 +18,17 @@ export const QuickAddBar = forwardRef<QuickAddBarHandle>(function QuickAddBar(_p
   const [text, setText] = useState('')
   const [active, setActive] = useState(false)
   const [ignoredFields, setIgnoredFields] = useState<QuickAddField[]>([])
+  const [manualCourseId, setManualCourseId] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
   const createAdhoc = useCreateAdhocTodo()
   const createTask = useCreateTask()
+  const { data: rawCourses } = useCourses({ includeArchived: false })
+
+  const activeCourses = useMemo<Course[]>(() => {
+    const arr = Array.isArray(rawCourses) ? rawCourses : []
+    return arr.filter((c): c is Course => isCourseRecord(c) && !c.archived)
+  }, [rawCourses])
+  const courseMap = useMemo(() => new Map(activeCourses.map((c) => [c.id, c])), [activeCourses])
 
   useImperativeHandle(ref, () => ({
     focus: () => {
@@ -31,6 +41,9 @@ export const QuickAddBar = forwardRef<QuickAddBarHandle>(function QuickAddBar(_p
 
   const dismissField = (field: QuickAddField) => {
     setIgnoredFields((prev) => (prev.includes(field) ? prev : [...prev, field]))
+    if (field === 'course') {
+      setManualCourseId('')
+    }
   }
 
   const handleTextChange = (next: string) => {
@@ -40,14 +53,19 @@ export const QuickAddBar = forwardRef<QuickAddBarHandle>(function QuickAddBar(_p
     }
   }
 
-  const parsed = parseQuickAdd(text, new Date(), { ignore: ignoredFields })
+  const parsed = parseQuickAdd(text, new Date(), {
+    ignore: ignoredFields,
+    courses: activeCourses,
+  })
+  const resolvedCourseId = manualCourseId || parsed.courseId || null
+  const resolvedCourse = resolvedCourseId ? courseMap.get(resolvedCourseId) ?? null : null
   const titleToSave = parsed.title.trim()
   const isPending = createAdhoc.isPending || createTask.isPending
 
   const hasTokens =
     Boolean(parsed.priority) ||
     Boolean(parsed.category) ||
-    Boolean(parsed.courseId) ||
+    Boolean(resolvedCourseId) ||
     Boolean(parsed.dueDate) ||
     Boolean(parsed.dueTime) ||
     Boolean(parsed.estimateMin)
@@ -60,11 +78,12 @@ export const QuickAddBar = forwardRef<QuickAddBarHandle>(function QuickAddBar(_p
         {
           title: titleToSave,
           priority: parsed.priority || 'medium',
-          category: parsed.category || 'personal',
+          category: parsed.category || (resolvedCourseId ? 'college' : 'personal'),
+          course_id: resolvedCourseId,
           due_date: parsed.dueDate || null,
           due_time: parsed.dueTime || null,
           estimate_min: parsed.estimateMin || null,
-          description: parsed.courseId ? `Course: #${parsed.courseId}` : null,
+          description: null,
           resources_url: null,
           energy_level: null,
           pin_to_today: parsed.toToday,
@@ -73,6 +92,7 @@ export const QuickAddBar = forwardRef<QuickAddBarHandle>(function QuickAddBar(_p
           onSuccess: () => {
             setText('')
             setIgnoredFields([])
+            setManualCourseId('')
             inputRef.current?.focus()
           },
         }
@@ -82,6 +102,7 @@ export const QuickAddBar = forwardRef<QuickAddBarHandle>(function QuickAddBar(_p
         onSuccess: () => {
           setText('')
           setIgnoredFields([])
+          setManualCourseId('')
           inputRef.current?.focus()
         },
       })
@@ -131,18 +152,48 @@ export const QuickAddBar = forwardRef<QuickAddBarHandle>(function QuickAddBar(_p
                     setActive(false)
                     setText('')
                     setIgnoredFields([])
+                    setManualCourseId('')
                   }
                 }}
-                onBlur={() => {
-                  if (!text.trim()) {
+                onBlur={(e) => {
+                  const nextTarget = e.relatedTarget as HTMLElement | null
+                  if (nextTarget && e.currentTarget.closest('.quick-add-container')?.contains(nextTarget)) {
+                    return
+                  }
+                  if (!text.trim() && !manualCourseId) {
                     setActive(false)
                     setIgnoredFields([])
                   }
                 }}
-                placeholder="What needs to be done? (supports !high, #college, 45m)"
+                placeholder="What needs to be done? (supports !high, #CS101, 45m)"
                 className="flex-1 text-base sm:text-sm bg-transparent outline-none placeholder-gray-400 dark:placeholder-gray-500 text-gray-900 dark:text-white"
                 aria-label="New task input"
               />
+              {activeCourses.length > 0 && (
+                <div className="quick-add-container inline-flex items-center gap-1 shrink-0">
+                  <BookOpen size={12} className="text-gray-400 hidden sm:inline" />
+                  <select
+                    aria-label="Select course"
+                    value={resolvedCourseId ?? ''}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      const nextId = e.target.value
+                      setManualCourseId(nextId)
+                      if (!nextId && parsed.courseId) {
+                        dismissField('course')
+                      }
+                    }}
+                    className="text-[11px] font-medium px-2 py-1 rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 max-w-[110px] truncate focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  >
+                    <option value="">Course</option>
+                    {activeCourses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code || c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <AnimatePresence>
                 {text.trim() && (
                   <motion.button
@@ -200,9 +251,22 @@ export const QuickAddBar = forwardRef<QuickAddBarHandle>(function QuickAddBar(_p
                   </span>
                 )}
 
-                {parsed.courseId && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800/50">
-                    <span>#{parsed.courseId}</span>
+                {resolvedCourse && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold border"
+                    style={{
+                      backgroundColor: `${isValidHexColor(resolvedCourse.color) ? resolvedCourse.color : '#6366f1'}18`,
+                      borderColor: `${isValidHexColor(resolvedCourse.color) ? resolvedCourse.color : '#6366f1'}44`,
+                      color: isValidHexColor(resolvedCourse.color) ? resolvedCourse.color : '#6366f1',
+                    }}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{
+                        backgroundColor: isValidHexColor(resolvedCourse.color) ? resolvedCourse.color : '#6366f1',
+                      }}
+                    />
+                    <span>{resolvedCourse.code ? `#${resolvedCourse.code}` : resolvedCourse.name}</span>
                     <button
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}

@@ -18,7 +18,9 @@ import {
   useBulkSetPriority,
   useBulkDeleteTasks,
 } from '../hooks/useTasks'
-import type { Task, Priority } from '../types'
+import { useCourses } from '../hooks/useCourses'
+import { isCourseRecord } from '../lib/courses'
+import type { Task, Priority, Course } from '../types'
 import { PRIORITY_ORDER } from '../lib/constants'
 import { todayLocal, endOfWeekLocal } from '../lib/dates'
 import { showUndo } from '../lib/undo'
@@ -122,6 +124,13 @@ export default function Vault() {
     includeDone: statusFilter === 'done' || statusFilter === 'all',
     status: statusFilter === 'done' ? 'done' : undefined,
   })
+  const { data: rawCourses } = useCourses({ includeArchived: true })
+  const courses = useMemo(() => {
+    const arr = Array.isArray(rawCourses) ? rawCourses : []
+    return arr.filter(isCourseRecord)
+  }, [rawCourses])
+  const courseMap = useMemo(() => new Map<string, Course>(courses.map((c) => [c.id, c])), [courses])
+
   const createTask = useCreateTask()
   const updateTask = useUpdateTask()
   const deleteTask = useDeleteTask()
@@ -184,12 +193,17 @@ export default function Vault() {
         const matchesTitle = task.title.toLowerCase().includes(query)
         const matchesDesc = task.description?.toLowerCase().includes(query) ?? false
         const matchesCategory = task.category?.toLowerCase().includes(query) ?? false
-        if (!matchesTitle && !matchesDesc && !matchesCategory) return false
+        const linkedCourse = task.course_id ? courseMap.get(task.course_id) : undefined
+        const matchesCourse = linkedCourse
+          ? linkedCourse.name.toLowerCase().includes(query) ||
+            (linkedCourse.code?.toLowerCase().includes(query) ?? false)
+          : false
+        if (!matchesTitle && !matchesDesc && !matchesCategory && !matchesCourse) return false
       }
 
       return true
     })
-  }, [rawTasks, statusFilter, categoryFilter, urlFilter, searchQuery])
+  }, [rawTasks, statusFilter, categoryFilter, urlFilter, searchQuery, courseMap])
 
   // Sort tasks
   const sortedTasks = useMemo(() => {
@@ -257,6 +271,7 @@ export default function Vault() {
       {
         title: data.title,
         category: data.category,
+        course_id: data.course_id,
         priority: data.priority,
         due_date: data.due_date,
         due_time: data.due_time,
@@ -283,6 +298,7 @@ export default function Vault() {
         id: editingTask.id,
         title: data.title,
         category: data.category,
+        course_id: data.course_id,
         priority: data.priority,
         due_date: data.due_date,
         due_time: data.due_time,
@@ -683,6 +699,7 @@ export default function Vault() {
                   <TaskCard
                     key={t.id}
                     task={t}
+                    course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
                     onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
                     onTap={(task) => setEditingTask(task)}
                     onToggleComplete={handleToggleComplete}
@@ -710,6 +727,7 @@ export default function Vault() {
                   <TaskCard
                     key={t.id}
                     task={t}
+                    course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
                     onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
                     onTap={(task) => setEditingTask(task)}
                     onToggleComplete={handleToggleComplete}
@@ -737,6 +755,7 @@ export default function Vault() {
                   <TaskCard
                     key={t.id}
                     task={t}
+                    course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
                     onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
                     onTap={(task) => setEditingTask(task)}
                     onToggleComplete={handleToggleComplete}
@@ -764,6 +783,7 @@ export default function Vault() {
                   <TaskCard
                     key={t.id}
                     task={t}
+                    course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
                     onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
                     onTap={(task) => setEditingTask(task)}
                     onToggleComplete={handleToggleComplete}
@@ -791,6 +811,7 @@ export default function Vault() {
                   <TaskCard
                     key={t.id}
                     task={t}
+                    course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
                     onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
                     onTap={(task) => setEditingTask(task)}
                     onToggleComplete={handleToggleComplete}
@@ -811,6 +832,7 @@ export default function Vault() {
             <TaskCard
               key={t.id}
               task={t}
+              course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
               onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
               onTap={(task) => setEditingTask(task)}
               onToggleComplete={handleToggleComplete}
@@ -836,6 +858,7 @@ export default function Vault() {
       >
         <div className="px-5 pb-5 pt-2">
           <TaskForm
+            courses={courses}
             onSubmit={handleCreateTask}
             onCancel={() => setIsFormOpen(false)}
             isSubmitting={createTask.isPending}
@@ -853,6 +876,7 @@ export default function Vault() {
           <div className="px-5 pb-5 pt-2">
             <TaskForm
               initialData={editingTask}
+              courses={courses}
               onSubmit={handleUpdateTask}
               onCancel={() => setEditingTask(null)}
               isSubmitting={updateTask.isPending}

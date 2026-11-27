@@ -37,7 +37,7 @@ export function useDailyTodos() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('daily_todos')
-        .select('*, tasks(id, description, resources_url, due_time, estimate_min)')
+        .select('*, tasks(id, description, resources_url, due_time, estimate_min, course_id)')
         .eq('user_id', user!.id)
         .eq('date', today)
         .order('created_at', { ascending: true })
@@ -50,6 +50,7 @@ export function useDailyTodos() {
           resources_url: string | null
           due_time?: string | null
           estimate_min?: number | null
+          course_id?: string | null
         } | null
       })[]
     },
