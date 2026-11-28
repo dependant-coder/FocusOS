@@ -18,7 +18,9 @@ import {
   Check,
   FileSpreadsheet,
   Flame,
+  Clock,
 } from 'lucide-react'
+import { validateDailyCapacityMin } from '../lib/taskDepth'
 import { supabase } from '../lib/supabase'
 import PageShell from '../components/layout/PageShell'
 import Toggle from '../components/ui/Toggle'
@@ -118,21 +120,29 @@ export default function Settings() {
   // Habits settings
   const [habitGraceDays, setHabitGraceDays] = useState<number>(1)
 
+  // Daily capacity settings (optional, 30..960 min or null)
+  const [capacityHours, setCapacityHours] = useState<string>('')
+  const [capacityMinutes, setCapacityMinutes] = useState<string>('')
+  const [capacityError, setCapacityError] = useState<string | null>(null)
+
   // "Saved" feedback indicators
   const [profileSaved, setProfileSaved] = useState(false)
   const [notifSaved, setNotifSaved] = useState(false)
   const [habitsSaved, setHabitsSaved] = useState(false)
+  const [capacitySaved, setCapacitySaved] = useState(false)
 
   // Debounce timers
   const notifTimeTimer = useRef<NodeJS.Timeout | null>(null)
   const weeklyTimeTimer = useRef<NodeJS.Timeout | null>(null)
   const graceDaysTimer = useRef<NodeJS.Timeout | null>(null)
+  const capacityTimer = useRef<NodeJS.Timeout | null>(null)
 
   useEffect(() => {
     return () => {
       if (notifTimeTimer.current) clearTimeout(notifTimeTimer.current)
       if (weeklyTimeTimer.current) clearTimeout(weeklyTimeTimer.current)
       if (graceDaysTimer.current) clearTimeout(graceDaysTimer.current)
+      if (capacityTimer.current) clearTimeout(capacityTimer.current)
     }
   }, [])
 
@@ -172,6 +182,13 @@ export default function Settings() {
       setWeeklyReminderDay(profile.weekly_reminder_day ?? 0)
       if (typeof profile.habit_grace_days === 'number') {
         setHabitGraceDays(profile.habit_grace_days)
+      }
+      if (typeof profile.daily_capacity_min === 'number' && profile.daily_capacity_min > 0) {
+        setCapacityHours(String(Math.floor(profile.daily_capacity_min / 60)))
+        setCapacityMinutes(String(profile.daily_capacity_min % 60))
+      } else {
+        setCapacityHours('')
+        setCapacityMinutes('')
       }
     }
   }, [profile])
@@ -222,6 +239,67 @@ export default function Settings() {
         { onSuccess: () => showSavedIndicator(setHabitsSaved) }
       )
     }, 400)
+  }
+
+  // Debounced daily capacity (400 ms)
+  const scheduleCapacitySave = (nextHoursStr: string, nextMinsStr: string) => {
+    if (capacityTimer.current) clearTimeout(capacityTimer.current)
+
+    const hTrim = nextHoursStr.trim()
+    const mTrim = nextMinsStr.trim()
+    if (!hTrim && !mTrim) {
+      setCapacityError(null)
+      capacityTimer.current = setTimeout(() => {
+        updateProfile.mutate(
+          { daily_capacity_min: null },
+          { onSuccess: () => showSavedIndicator(setCapacitySaved) }
+        )
+      }, 400)
+      return
+    }
+
+    const hNum = hTrim ? Number(hTrim) : 0
+    const mNum = mTrim ? Number(mTrim) : 0
+    if (!Number.isInteger(hNum) || !Number.isInteger(mNum) || hNum < 0 || mNum < 0 || mNum > 59) {
+      setCapacityError('Enter valid hours (0–16) and minutes (0–59).')
+      return
+    }
+
+    const totalMin = hNum * 60 + mNum
+    const check = validateDailyCapacityMin(totalMin)
+    if (!check.valid) {
+      setCapacityError(check.error)
+      return
+    }
+
+    setCapacityError(null)
+    capacityTimer.current = setTimeout(() => {
+      updateProfile.mutate(
+        { daily_capacity_min: totalMin },
+        { onSuccess: () => showSavedIndicator(setCapacitySaved) }
+      )
+    }, 400)
+  }
+
+  const handleCapacityHoursChange = (val: string) => {
+    setCapacityHours(val)
+    scheduleCapacitySave(val, capacityMinutes)
+  }
+
+  const handleCapacityMinutesChange = (val: string) => {
+    setCapacityMinutes(val)
+    scheduleCapacitySave(capacityHours, val)
+  }
+
+  const handleClearCapacity = () => {
+    setCapacityHours('')
+    setCapacityMinutes('')
+    setCapacityError(null)
+    if (capacityTimer.current) clearTimeout(capacityTimer.current)
+    updateProfile.mutate(
+      { daily_capacity_min: null },
+      { onSuccess: () => showSavedIndicator(setCapacitySaved) }
+    )
   }
 
   // Password reset via Supabase auth
@@ -627,6 +705,100 @@ export default function Settings() {
                 )
               })}
             </div>
+          </div>
+        </motion.div>
+
+        {/* Daily Planning Section (Daily Capacity) */}
+        <motion.div
+          initial={{ opacity: 0, y: 15 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.07 }}
+          className={sectionClass}
+        >
+          <div className="px-5 py-3 bg-gray-50 dark:bg-gray-800/50 flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              Daily Planning
+            </h2>
+            <AnimatePresence>
+              {capacitySaved && (
+                <motion.span
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0 }}
+                  className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400"
+                >
+                  <Check size={12} />
+                  <span>Saved</span>
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </div>
+          <div className={dividerClass} />
+          <div className="px-5 py-4 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-full bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+                  <Clock size={16} />
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-gray-900 dark:text-white">Daily capacity</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Optional daily limit (30 min – 16 h) for gentle over-planning alerts on Today
+                  </p>
+                </div>
+              </div>
+              {(capacityHours || capacityMinutes) && (
+                <button
+                  type="button"
+                  onClick={handleClearCapacity}
+                  className="text-xs font-medium text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 shrink-0"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="settings-capacity-hours"
+                  type="number"
+                  min={0}
+                  max={16}
+                  aria-label="Daily capacity hours"
+                  placeholder="0"
+                  value={capacityHours}
+                  onChange={(e) => handleCapacityHoursChange(e.target.value)}
+                  className="w-20 text-sm font-semibold text-gray-900 dark:text-white bg-gray-100 dark:bg-gray-800 rounded-xl px-3 py-2 border-0 focus:ring-2 focus:ring-indigo-500"
+                />
+                <label htmlFor="settings-capacity-hours" className="text-xs text-gray-500 dark:text-gray-400">
+                  hr
+                </label>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="settings-capacity-minutes"
+                  type="number"
+                  min={0}
+                  max={59}
+                  step={5}
+                  aria-label="Daily capacity minutes"
+                  placeholder="0"
+                  value={capacityMinutes}
+                  onChange={(e) => handleCapacityMinutesChange(e.target.value)}
+                  className="w-20 text-sm font-semibold text-gray-900 dark:text-white bg-gray-100 dark:bg-gray-800 rounded-xl px-3 py-2 border-0 focus:ring-2 focus:ring-indigo-500"
+                />
+                <label htmlFor="settings-capacity-minutes" className="text-xs text-gray-500 dark:text-gray-400">
+                  min
+                </label>
+              </div>
+            </div>
+
+            {capacityError && (
+              <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">
+                {capacityError}
+              </p>
+            )}
           </div>
         </motion.div>
 

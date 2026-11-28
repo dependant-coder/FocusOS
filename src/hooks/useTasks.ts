@@ -7,6 +7,11 @@ import toast from 'react-hot-toast'
 import { useAuth } from './useAuth'
 import { randomUUID } from '../lib/uuid'
 import { MUTATION_KEYS, MUTATION_SCOPE } from '../lib/mutationDefaults'
+import {
+  executeCompleteTaskRpc,
+  showRecurringNextToast,
+  type CompleteTaskResult,
+} from '../lib/recurringToast'
 
 // Fetch tasks with server-side pagination (.range())
 // Paginates active tasks (status != 'done') by default.
@@ -207,13 +212,172 @@ export function useUpdateTask() {
   }
 }
 
-// Toggle task completion with optimistic updates & daily_todos sync
+// Complete a task via the atomic complete_task RPC (offline-queueable & idempotent)
+export function useCompleteTask() {
+  const qc = useQueryClient()
+  const { user } = useAuth()
+
+  const mutation = useMutation({
+    mutationKey: MUTATION_KEYS.completeTask,
+    scope: MUTATION_SCOPE,
+    mutationFn: async (
+      vars: string | { taskId: string; date?: string; userId?: string }
+    ): Promise<CompleteTaskResult> => {
+      const taskId = typeof vars === 'string' ? vars : vars.taskId
+      return executeCompleteTaskRpc(taskId)
+    },
+    onMutate: async (vars) => {
+      const taskId = typeof vars === 'string' ? vars : vars.taskId
+      const date = (typeof vars === 'object' && vars.date) ? vars.date : todayLocal()
+      const userId = (typeof vars === 'object' && vars.userId) ? vars.userId : user?.id
+
+      await qc.cancelQueries({ queryKey: ['tasks'] })
+      const previousTasks = qc.getQueriesData<Task[]>({ queryKey: ['tasks'] })
+
+      qc.setQueriesData<Task[]>({ queryKey: ['tasks'] }, (old) => {
+        if (!old || !Array.isArray(old)) return old
+        return old.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                status: 'done',
+                pin_to_today: false,
+                completed_at: new Date().toISOString(),
+                is_overdue: false,
+              }
+            : t
+        )
+      })
+
+      if (userId) {
+        const dailyKey = ['daily_todos', userId, date]
+        qc.setQueriesData({ queryKey: dailyKey }, (old: unknown) => {
+          if (!old || !Array.isArray(old)) return old
+          return (old as { task_id?: string | null; done: boolean }[]).map((d) =>
+            d.task_id === taskId ? { ...d, done: true } : d
+          )
+        })
+      }
+
+      return { previousTasks }
+    },
+    onSuccess: (result, vars) => {
+      const taskId = typeof vars === 'string' ? vars : vars.taskId
+      const date = (typeof vars === 'object' && vars.date) ? vars.date : todayLocal()
+      const userId = (typeof vars === 'object' && vars.userId) ? vars.userId : user?.id
+
+      qc.invalidateQueries({ queryKey: ['tasks'] })
+      qc.invalidateQueries({ queryKey: ['daily_todos'] })
+      qc.invalidateQueries({ queryKey: ['subtasks'] })
+
+      if (result.newTaskId) {
+        showRecurringNextToast(qc, {
+          originalTaskId: taskId,
+          newTaskId: result.newTaskId,
+          nextDueDate: result.nextDueDate,
+          userId,
+          date,
+        })
+      }
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previousTasks) {
+        context.previousTasks.forEach(([queryKey, data]) => {
+          qc.setQueryData(queryKey, data)
+        })
+      }
+      toast.error('Failed to complete task')
+    },
+  })
+
+  const wrappedMutate = (
+    vars: string | { taskId: string; date?: string; userId?: string },
+    options?: Parameters<typeof mutation.mutate>[1]
+  ) => {
+    const norm =
+      typeof vars === 'string'
+        ? { taskId: vars, date: todayLocal(), userId: user?.id }
+        : {
+            taskId: vars.taskId,
+            date: vars.date ?? todayLocal(),
+            userId: vars.userId ?? user?.id,
+          }
+    return mutation.mutate(norm, options)
+  }
+
+  const wrappedMutateAsync = (
+    vars: string | { taskId: string; date?: string; userId?: string },
+    options?: Parameters<typeof mutation.mutateAsync>[1]
+  ) => {
+    const norm =
+      typeof vars === 'string'
+        ? { taskId: vars, date: todayLocal(), userId: user?.id }
+        : {
+            taskId: vars.taskId,
+            date: vars.date ?? todayLocal(),
+            userId: vars.userId ?? user?.id,
+          }
+    return mutation.mutateAsync(norm, options)
+  }
+
+  return {
+    ...mutation,
+    mutate: wrappedMutate,
+    mutateAsync: wrappedMutateAsync,
+  }
+}
+
+function findCachedTask(qc: ReturnType<typeof useQueryClient>, id: string): Task | undefined {
+  const entries = qc.getQueriesData<Task[]>({ queryKey: ['tasks'] })
+  for (const [, list] of entries) {
+    if (!Array.isArray(list)) continue
+    const match = list.find((t) => t.id === id)
+    if (match) return match
+  }
+  return undefined
+}
+
+// Toggle task completion with optimistic updates, recurring RPC support, & daily_todos sync
 export function useToggleTaskComplete() {
   const qc = useQueryClient()
   const { user } = useAuth()
 
   return useMutation({
-    mutationFn: async ({ id, done }: { id: string; done: boolean }) => {
+    mutationFn: async ({
+      id,
+      done,
+      recurrenceRule,
+      date,
+    }: {
+      id: string
+      done: boolean
+      recurrenceRule?: string | null
+      date?: string
+    }) => {
+      const today = date || todayLocal()
+
+      if (done) {
+        let effectiveRule = recurrenceRule
+        if (effectiveRule === undefined) {
+          const cached = findCachedTask(qc, id)
+          if (cached) {
+            effectiveRule = cached.recurrence_rule
+          } else {
+            const { data: row } = await supabase
+              .from('tasks')
+              .select('recurrence_rule')
+              .eq('id', id)
+              .maybeSingle()
+            effectiveRule = row?.recurrence_rule ?? null
+          }
+        }
+
+        if (effectiveRule) {
+          const rpcRes = await executeCompleteTaskRpc(id)
+          return { __recurring: true as const, originalTaskId: id, today, ...rpcRes }
+        }
+      }
+
       const updates = {
         status: done ? 'done' : 'not_started',
         completed_at: done ? new Date().toISOString() : null,
@@ -227,7 +391,6 @@ export function useToggleTaskComplete() {
       if (error) throw error
 
       if (user?.id) {
-        const today = todayLocal()
         await supabase
           .from('daily_todos')
           .update({ done })
@@ -243,7 +406,7 @@ export function useToggleTaskComplete() {
       const previousTasks = qc.getQueriesData<Task[]>({ queryKey: ['tasks'] })
 
       qc.setQueriesData<Task[]>({ queryKey: ['tasks'] }, (old) => {
-        if (!old) return old
+        if (!old || !Array.isArray(old)) return old
         return old.map((t) =>
           t.id === id
             ? {
@@ -270,6 +433,23 @@ export function useToggleTaskComplete() {
 
       return { previousTasks }
     },
+    onSuccess: (data) => {
+      if (
+        data &&
+        typeof data === 'object' &&
+        '__recurring' in data &&
+        data.__recurring &&
+        data.newTaskId
+      ) {
+        showRecurringNextToast(qc, {
+          originalTaskId: data.originalTaskId,
+          newTaskId: data.newTaskId,
+          nextDueDate: data.nextDueDate,
+          userId: user?.id,
+          date: data.today,
+        })
+      }
+    },
     onError: (_err, _vars, context) => {
       if (context?.previousTasks) {
         context.previousTasks.forEach(([queryKey, data]) => {
@@ -281,6 +461,7 @@ export function useToggleTaskComplete() {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ['tasks'] })
       qc.invalidateQueries({ queryKey: ['daily_todos'] })
+      qc.invalidateQueries({ queryKey: ['subtasks'] })
     },
   })
 }
@@ -388,34 +569,95 @@ export function usePinTask() {
   })
 }
 
-// Bulk complete tasks
+// Bulk complete tasks (routes recurring tasks through complete_task RPC)
 export function useBulkCompleteTasks() {
   const qc = useQueryClient()
   const { user } = useAuth()
 
   return useMutation({
     mutationFn: async (ids: string[]) => {
-      const now = new Date().toISOString()
-      const { error } = await supabase
-        .from('tasks')
-        .update({ status: 'done', completed_at: now })
-        .in('id', ids)
-      if (error) throw error
+      const today = todayLocal()
+      const recurringIds: string[] = []
+      const nonRecurringIds: string[] = []
+      const unknownIds: string[] = []
 
-      if (user?.id) {
-        const today = todayLocal()
-        await supabase
-          .from('daily_todos')
-          .update({ done: true })
-          .eq('user_id', user.id)
-          .in('task_id', ids)
-          .eq('date', today)
+      for (const id of ids) {
+        const cached = findCachedTask(qc, id)
+        if (!cached) {
+          unknownIds.push(id)
+        } else if (cached.recurrence_rule) {
+          recurringIds.push(id)
+        } else {
+          nonRecurringIds.push(id)
+        }
       }
+
+      if (unknownIds.length > 0) {
+        const { data: rows, error: lookupErr } = await supabase
+          .from('tasks')
+          .select('id, recurrence_rule')
+          .in('id', unknownIds)
+        if (lookupErr) throw lookupErr
+        const foundMap = new Map((rows ?? []).map((r) => [r.id, r.recurrence_rule]))
+        for (const id of unknownIds) {
+          if (foundMap.get(id)) {
+            recurringIds.push(id)
+          } else {
+            nonRecurringIds.push(id)
+          }
+        }
+      }
+
+      const spawned: Array<{ originalTaskId: string; newTaskId: string; nextDueDate: string | null }> = []
+      for (const id of recurringIds) {
+        const res = await executeCompleteTaskRpc(id)
+        if (res.newTaskId) {
+          spawned.push({
+            originalTaskId: id,
+            newTaskId: res.newTaskId,
+            nextDueDate: res.nextDueDate,
+          })
+        }
+      }
+
+      if (nonRecurringIds.length > 0) {
+        const now = new Date().toISOString()
+        const { error } = await supabase
+          .from('tasks')
+          .update({ status: 'done', completed_at: now })
+          .in('id', nonRecurringIds)
+        if (error) throw error
+
+        if (user?.id) {
+          await supabase
+            .from('daily_todos')
+            .update({ done: true })
+            .eq('user_id', user.id)
+            .in('task_id', nonRecurringIds)
+            .eq('date', today)
+        }
+      }
+
+      return { spawned, nonRecurringCount: nonRecurringIds.length, today }
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['tasks'] })
       qc.invalidateQueries({ queryKey: ['daily_todos'] })
-      toast.success('Tasks completed')
+      qc.invalidateQueries({ queryKey: ['subtasks'] })
+
+      if (res.spawned.length > 0) {
+        for (const item of res.spawned) {
+          showRecurringNextToast(qc, {
+            originalTaskId: item.originalTaskId,
+            newTaskId: item.newTaskId,
+            nextDueDate: item.nextDueDate,
+            userId: user?.id,
+            date: res.today,
+          })
+        }
+      } else {
+        toast.success('Tasks completed')
+      }
     },
     onError: (err) => {
       toast.error(`Bulk complete failed: ${err.message}`)

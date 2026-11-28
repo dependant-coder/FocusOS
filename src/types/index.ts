@@ -26,6 +26,9 @@ export type TimetableSlotUpdate = Database['public']['Tables']['timetable_slots'
 export type Exam = Database['public']['Tables']['exams']['Row']
 export type ExamInsert = Database['public']['Tables']['exams']['Insert']
 export type ExamUpdate = Database['public']['Tables']['exams']['Update']
+export type Subtask = Database['public']['Tables']['subtasks']['Row']
+export type SubtaskInsert = Database['public']['Tables']['subtasks']['Insert']
+export type SubtaskUpdate = Database['public']['Tables']['subtasks']['Update']
 
 // Enum types
 export type Priority = 'critical' | 'high' | 'medium' | 'low'
@@ -44,6 +47,10 @@ export type DailyTodoWithTask = DailyTodo & {
     due_time?: string | null
     estimate_min?: number | null
     course_id?: string | null
+    status?: string | null
+    due_date?: string | null
+    recurrence_rule?: string | null
+    recurrence_until?: string | null
   } | null
 }
 

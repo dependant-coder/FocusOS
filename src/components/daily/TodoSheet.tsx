@@ -3,14 +3,16 @@ import { Star, ArrowRight, Trash2 } from 'lucide-react'
 import BottomSheet from '../ui/BottomSheet'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../../hooks/useAuth'
-import { useUpdateTask } from '../../hooks/useTasks'
+import { useUpdateTask, useCompleteTask } from '../../hooks/useTasks'
 import { useCourses } from '../../hooks/useCourses'
 import { isCourseRecord } from '../../lib/courses'
-import { useToggleMustDo, useMoveTodoDate, useDeleteDailyTodo } from '../../hooks/useDailyTodos'
+import { formatRecurrenceLabel } from '../../lib/taskDepth'
+import { useToggleMustDo, useMoveTodoDate, useDeleteDailyTodo, useToggleDailyTodo } from '../../hooks/useDailyTodos'
 import { todayLocal, addDaysLocal } from '../../lib/dates'
 import { showUndo } from '../../lib/undo'
 import { PRIORITY_CONFIG, CATEGORY_CONFIG } from '../../lib/constants'
-import type { Course, DailyTodoWithTask, Priority, Category } from '../../types'
+import SubtaskChecklist from '../tasks/SubtaskChecklist'
+import type { Course, DailyTodoWithTask, Priority, Category, TaskStatus } from '../../types'
 
 interface TodoSheetProps {
   isOpen: boolean
@@ -22,12 +24,15 @@ export function TodoSheet({ isOpen, onClose, todo }: TodoSheetProps) {
   const [title, setTitle] = useState('')
   const [priority, setPriority] = useState<Priority>('medium')
   const [category, setCategory] = useState<Category>('personal')
+  const [status, setStatus] = useState<TaskStatus>('not_started')
   const [courseId, setCourseId] = useState<string>('')
   const [description, setDescription] = useState('')
 
   const qc = useQueryClient()
   const { user } = useAuth()
   const updateTask = useUpdateTask()
+  const completeTask = useCompleteTask()
+  const toggleTodo = useToggleDailyTodo()
   const toggleMustDo = useToggleMustDo()
   const moveTodoDate = useMoveTodoDate()
   const deleteTodo = useDeleteDailyTodo()
@@ -45,6 +50,10 @@ export function TodoSheet({ isOpen, onClose, todo }: TodoSheetProps) {
       setTitle(todo.title)
       setPriority((todo.priority as Priority) || 'medium')
       setCategory((todo.category as Category) || 'personal')
+      const initialStatus =
+        (todo.tasks?.status as TaskStatus | undefined) ||
+        (todo.done ? 'done' : 'not_started')
+      setStatus(initialStatus)
       setCourseId(todo.tasks?.course_id || '')
       setDescription(todo.tasks?.description || '')
     }
@@ -52,16 +61,63 @@ export function TodoSheet({ isOpen, onClose, todo }: TodoSheetProps) {
 
   if (!todo) return null
 
+  const handleCompleteFromChecklist = () => {
+    if (todo.task_id && todo.tasks?.recurrence_rule) {
+      completeTask.mutate({ taskId: todo.task_id })
+    } else {
+      toggleTodo.mutate({
+        id: todo.id,
+        done: true,
+        taskId: todo.task_id,
+        recurrenceRule: todo.tasks?.recurrence_rule ?? null,
+      })
+    }
+    setStatus('done')
+    onClose()
+  }
+
   const handleSave = () => {
     if (todo.task_id) {
-      updateTask.mutate({
-        id: todo.task_id,
-        title,
-        priority,
-        category,
-        course_id: courseId || null,
-        description: description || null,
-      })
+      const transitioningToDone = status === 'done' && !todo.done
+      const isRecurring = Boolean(todo.tasks?.recurrence_rule)
+
+      if (transitioningToDone && isRecurring) {
+        updateTask.mutate(
+          {
+            id: todo.task_id,
+            title,
+            priority,
+            category,
+            course_id: courseId || null,
+            description: description || null,
+          },
+          {
+            onSuccess: () => {
+              completeTask.mutate({ taskId: todo.task_id! })
+            },
+          }
+        )
+      } else {
+        updateTask.mutate({
+          id: todo.task_id,
+          title,
+          priority,
+          category,
+          status,
+          completed_at: status === 'done' ? new Date().toISOString() : null,
+          course_id: courseId || null,
+          description: description || null,
+        })
+        const nextDone = status === 'done'
+        if (nextDone !== todo.done) {
+          toggleTodo.mutate({
+            id: todo.id,
+            done: nextDone,
+            taskId: todo.task_id,
+            recurrenceRule: null,
+          })
+        }
+      }
     }
     onClose()
   }
@@ -191,6 +247,35 @@ export function TodoSheet({ isOpen, onClose, todo }: TodoSheetProps) {
           </div>
         </div>
 
+        {/* Status control (when linked to a task) */}
+        {todo.task_id && (
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1">
+              Status
+            </label>
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-gray-100 dark:bg-gray-800 rounded-xl">
+              {[
+                { value: 'not_started' as TaskStatus, label: 'Not started' },
+                { value: 'in_progress' as TaskStatus, label: 'In progress' },
+                { value: 'done' as TaskStatus, label: 'Done' },
+              ].map((st) => (
+                <button
+                  key={st.value}
+                  type="button"
+                  onClick={() => setStatus(st.value)}
+                  className={`py-1.5 text-xs font-medium rounded-lg transition-all ${
+                    status === st.value
+                      ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-xs'
+                      : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Course Picker (when linked to a task) */}
         {todo.task_id && availableCourses.length > 0 && (
           <div>
@@ -231,6 +316,17 @@ export function TodoSheet({ isOpen, onClose, todo }: TodoSheetProps) {
           />
         </div>
 
+        {/* Subtasks checklist (when linked to a task) */}
+        {todo.task_id && (
+          <div className="pt-2 border-t border-gray-100 dark:border-gray-800">
+            <SubtaskChecklist
+              taskId={todo.task_id}
+              parentDone={status === 'done' || todo.done}
+              onCompleteParentTask={handleCompleteFromChecklist}
+            />
+          </div>
+        )}
+
         {/* Quick action buttons */}
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100 dark:border-gray-800">
           <button
@@ -268,6 +364,9 @@ export function TodoSheet({ isOpen, onClose, todo }: TodoSheetProps) {
           )}
           {todo.tasks?.estimate_min && (
             <p>Estimate: {todo.tasks.estimate_min} minutes</p>
+          )}
+          {todo.tasks?.recurrence_rule && (
+            <p>Repeats: {formatRecurrenceLabel(todo.tasks.recurrence_rule)}</p>
           )}
         </div>
       </div>

@@ -122,6 +122,16 @@ export function useRealtimeSync(userId?: string | null) {
         },
         () => scheduleInvalidations(['exams'])
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'subtasks',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => scheduleInvalidations(['subtasks'])
+      )
       .subscribe()
 
     return () => {

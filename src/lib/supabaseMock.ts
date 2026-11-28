@@ -1,6 +1,8 @@
 import type { Database } from "../types/database.types"
 import { todayLocal, localDateString, addDaysLocal } from "./dates"
 import { safeStorage } from "./safeStorage"
+import { nextOccurrenceLocal } from "./taskDepth"
+import { randomUUID } from "./uuid"
 
 // In-memory + localStorage Mock Client for AI Studio standalone execution
 export function createMockSupabaseClient() {
@@ -97,6 +99,9 @@ export function createMockSupabaseClient() {
         completed_at: null,
         due_time: '17:00:00',
         estimate_min: 90,
+        recurrence_rule: null,
+        recurrence_until: null,
+        recurrence_source_id: null,
         created_at: new Date(Date.now() - 86400000 * 2).toISOString(),
         updated_at: new Date().toISOString(),
       },
@@ -118,6 +123,9 @@ export function createMockSupabaseClient() {
         completed_at: null,
         due_time: '23:59:00',
         estimate_min: 60,
+        recurrence_rule: null,
+        recurrence_until: null,
+        recurrence_source_id: null,
         created_at: new Date(Date.now() - 86400000).toISOString(),
         updated_at: new Date().toISOString(),
       },
@@ -139,6 +147,9 @@ export function createMockSupabaseClient() {
         completed_at: null,
         due_time: null,
         estimate_min: 45,
+        recurrence_rule: null,
+        recurrence_until: null,
+        recurrence_source_id: null,
         created_at: new Date(Date.now() - 86400000 * 3).toISOString(),
         updated_at: new Date().toISOString(),
       },
@@ -160,8 +171,32 @@ export function createMockSupabaseClient() {
         completed_at: new Date(Date.now() - 86400000).toISOString(),
         due_time: '09:00:00',
         estimate_min: 15,
+        recurrence_rule: null,
+        recurrence_until: null,
+        recurrence_source_id: null,
         created_at: new Date(Date.now() - 86400000 * 5).toISOString(),
         updated_at: new Date().toISOString(),
+      },
+    ]
+
+    const initialSubtasks: Database['public']['Tables']['subtasks']['Row'][] = [
+      {
+        id: 'sub-1',
+        user_id: DEMO_USER_ID,
+        task_id: 'task-1',
+        title: 'Implement BST insert & delete',
+        done: true,
+        sort_order: 0,
+        created_at: new Date(Date.now() - 86400000).toISOString(),
+      },
+      {
+        id: 'sub-2',
+        user_id: DEMO_USER_ID,
+        task_id: 'task-1',
+        title: 'Write edge-case unit tests',
+        done: false,
+        sort_order: 1,
+        created_at: new Date(Date.now() - 86400000).toISOString(),
       },
     ]
 
@@ -358,6 +393,7 @@ export function createMockSupabaseClient() {
       weekly_reminder_on: true,
       weekly_reminder_time: '18:00:00',
       habit_grace_days: 1,
+      daily_capacity_min: null,
       created_at: new Date(Date.now() - 30 * 86400000).toISOString(),
     }
 
@@ -492,6 +528,7 @@ export function createMockSupabaseClient() {
     setStorage('timetable_slots', initialTimetableSlots)
     setStorage('exams', initialExams)
     setStorage('tasks', initialTasks)
+    setStorage('subtasks', initialSubtasks)
     setStorage('habits', initialHabits)
     setStorage('habit_logs', generateInitialHabitLogs())
     setStorage('daily_todos', initialDailyTodos)
@@ -737,6 +774,10 @@ export function createMockSupabaseClient() {
                   due_time: matchedTask.due_time ?? null,
                   estimate_min: matchedTask.estimate_min ?? null,
                   course_id: matchedTask.course_id ?? null,
+                  status: matchedTask.status ?? null,
+                  due_date: matchedTask.due_date ?? null,
+                  recurrence_rule: matchedTask.recurrence_rule ?? null,
+                  recurrence_until: matchedTask.recurrence_until ?? null,
                 }
               : null,
           }
@@ -1077,6 +1118,14 @@ export function createMockSupabaseClient() {
           notifyChannels('tasks')
         }
 
+        // Simulate FK cascade when deleting tasks: subtasks ON DELETE CASCADE
+        if (table === 'tasks' && removed.length > 0) {
+          const removedIds = new Set(removed.map(r => r.id))
+          const subtasks: Record<string, unknown>[] = getStorage('subtasks', [])
+          setStorage('subtasks', subtasks.filter(s => !removedIds.has(s.task_id)))
+          notifyChannels('subtasks')
+        }
+
         return { error: null }
       }
 
@@ -1192,9 +1241,131 @@ export function createMockSupabaseClient() {
     return ch
   }
 
+  const rpc = async (fnName: string, args: Record<string, unknown> = {}) => {
+    if (fnName === 'next_occurrence') {
+      const rule = typeof args.p_rule === 'string' ? args.p_rule : null
+      const after = typeof args.p_after === 'string' ? args.p_after : null
+      return { data: nextOccurrenceLocal(rule, after), error: null }
+    }
+
+    if (fnName === 'complete_task') {
+      const taskId = typeof args.p_task_id === 'string' ? args.p_task_id : ''
+      const tasks: Record<string, unknown>[] = getStorage('tasks', [])
+      const idx = tasks.findIndex(t => t.id === taskId)
+      if (idx < 0) {
+        return { data: null, error: { code: 'P0002', message: 'task not found' } }
+      }
+      const task = tasks[idx]
+      if (task.status === 'done') {
+        return { data: null, error: null }
+      }
+
+      const nowIso = new Date().toISOString()
+      const localToday = todayLocal()
+      tasks[idx] = {
+        ...task,
+        status: 'done',
+        pin_to_today: false,
+        completed_at: nowIso,
+        updated_at: nowIso,
+      }
+
+      const dailyTodos: Record<string, unknown>[] = getStorage('daily_todos', [])
+      let todosChanged = false
+      const updatedTodos = dailyTodos.map(d => {
+        if (d.task_id === taskId && d.done === false && d.date === localToday) {
+          todosChanged = true
+          return { ...d, done: true }
+        }
+        return d
+      })
+      if (todosChanged) {
+        setStorage('daily_todos', updatedTodos)
+        notifyChannels('daily_todos')
+      }
+
+      const rule = typeof task.recurrence_rule === 'string' ? task.recurrence_rule : null
+      if (!rule) {
+        setStorage('tasks', tasks)
+        notifyChannels('tasks')
+        return { data: null, error: null }
+      }
+
+      const dueDate = typeof task.due_date === 'string' ? task.due_date : localToday
+      const base = dueDate > localToday ? dueDate : localToday
+      const nxt = nextOccurrenceLocal(rule, base)
+      const until = typeof task.recurrence_until === 'string' ? task.recurrence_until : null
+
+      if (!nxt || (until && nxt > until)) {
+        setStorage('tasks', tasks)
+        notifyChannels('tasks')
+        return { data: null, error: null }
+      }
+
+      // Idempotency: at most one spawned child per source task
+      const existingChild = tasks.find(t => t.recurrence_source_id === taskId)
+      if (existingChild) {
+        setStorage('tasks', tasks)
+        notifyChannels('tasks')
+        return { data: null, error: null }
+      }
+
+      const newId = randomUUID()
+      const nextTask: Record<string, unknown> = {
+        id: newId,
+        user_id: task.user_id,
+        title: task.title,
+        description: task.description ?? null,
+        category: task.category,
+        priority: task.priority,
+        status: 'not_started',
+        due_date: nxt,
+        due_time: task.due_time ?? null,
+        estimate_min: task.estimate_min ?? null,
+        energy_level: task.energy_level ?? null,
+        resources_url: task.resources_url ?? null,
+        course_id: task.course_id ?? null,
+        auto_escalate: Boolean(task.auto_escalate),
+        pin_to_today: false,
+        is_overdue: false,
+        completed_at: null,
+        recurrence_rule: rule,
+        recurrence_until: until,
+        recurrence_source_id: taskId,
+        created_at: nowIso,
+        updated_at: nowIso,
+      }
+      tasks.push(nextTask)
+      setStorage('tasks', tasks)
+      notifyChannels('tasks')
+
+      const subtasks: Record<string, unknown>[] = getStorage('subtasks', [])
+      const copied = subtasks
+        .filter(s => s.task_id === taskId)
+        .map(s => ({
+          id: randomUUID(),
+          user_id: s.user_id,
+          task_id: newId,
+          title: s.title,
+          done: false,
+          sort_order: s.sort_order,
+          created_at: nowIso,
+        }))
+      if (copied.length > 0) {
+        setStorage('subtasks', [...subtasks, ...copied])
+        notifyChannels('subtasks')
+      }
+
+      return { data: newId, error: null }
+    }
+
+    return { data: null, error: { message: `Unknown RPC: ${fnName}` } }
+  }
+
   return {
     auth,
     from,
+    rpc,
     channel,
     removeChannel,
   }

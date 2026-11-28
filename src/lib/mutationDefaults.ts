@@ -3,11 +3,13 @@ import { supabase } from './supabase'
 import { randomUUID } from './uuid'
 import { todayLocal } from './dates'
 import type { TaskInsert, TaskUpdate, DailyTodoInsert } from '../types'
+import { executeCompleteTaskRpc } from './recurringToast'
 
 export const MUTATION_KEYS = {
   createTask: ['tasks', 'create'] as const,
   updateTask: ['tasks', 'update'] as const,
   deleteTask: ['tasks', 'delete'] as const,
+  completeTask: ['tasks', 'complete_task'] as const,
   toggleDailyTodo: ['daily_todos', 'toggle'] as const,
   toggleHabit: ['habits', 'toggle'] as const,
   createAdhocTodo: ['daily_todos', 'create_adhoc'] as const,
@@ -90,6 +92,17 @@ export function registerMutationDefaults(queryClient: QueryClient) {
     },
   })
 
+  // 3b. Complete recurring task via idempotent RPC (replays silently if already done)
+  queryClient.setMutationDefaults(MUTATION_KEYS.completeTask, {
+    scope: MUTATION_SCOPE,
+    mutationFn: async (
+      vars: string | { taskId: string; date?: string; userId?: string }
+    ) => {
+      const taskId = typeof vars === 'string' ? vars : vars.taskId
+      return executeCompleteTaskRpc(taskId)
+    },
+  })
+
   // 4. Toggle daily todo
   queryClient.setMutationDefaults(MUTATION_KEYS.toggleDailyTodo, {
     scope: MUTATION_SCOPE,
@@ -97,15 +110,23 @@ export function registerMutationDefaults(queryClient: QueryClient) {
       id,
       done,
       habitId,
+      taskId,
+      recurrenceRule,
       date,
       userId,
     }: {
       id: string
       done: boolean
       habitId?: string | null
+      taskId?: string | null
+      recurrenceRule?: string | null
       date?: string | null
       userId?: string | null
     }) => {
+      if (done && taskId && recurrenceRule) {
+        return executeCompleteTaskRpc(taskId)
+      }
+
       const { error } = await supabase
         .from('daily_todos')
         .update({ done })
@@ -128,6 +149,7 @@ export function registerMutationDefaults(queryClient: QueryClient) {
           )
         }
       }
+      return null
     },
   })
 

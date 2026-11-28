@@ -6,7 +6,9 @@ import { SwipeableItem } from './SwipeableItem'
 import type { DailyTodoWithTask, Priority, Category, Course } from '../../types'
 import PriorityBadge from '../tasks/PriorityBadge'
 import CategoryBadge from '../tasks/CategoryBadge'
+import StatusBadge from '../tasks/StatusBadge'
 import CourseBadge from '../courses/CourseBadge'
+import { formatRecurrenceLabel } from '../../lib/taskDepth'
 import {
   CornerDownRight,
   Link as LinkIcon,
@@ -20,26 +22,33 @@ import {
   Timer,
   Edit2,
   Play,
+  Repeat,
+  ListChecks,
+  CirclePlay,
 } from 'lucide-react'
 
 interface DailyTodoCardProps {
   todo: DailyTodoWithTask
   course?: Course | null
+  subtaskProgress?: { done: number; total: number } | null
   onToggle: (id: string, done: boolean) => void
   onDelete: (id: string) => void
   onTap?: (todo: DailyTodoWithTask) => void
   onMoveTomorrow?: (todo: DailyTodoWithTask) => void
   onToggleMustDo?: (todo: DailyTodoWithTask) => void
+  onStart?: (todo: DailyTodoWithTask) => void
 }
 
 export default function DailyTodoCard({
   todo,
   course,
+  subtaskProgress,
   onToggle,
   onDelete,
   onTap,
   onMoveTomorrow,
   onToggleMustDo,
+  onStart,
 }: DailyTodoCardProps) {
   const navigate = useSafeNavigate()
   const [expanded, setExpanded] = useState(false)
@@ -129,8 +138,21 @@ export default function DailyTodoCard({
                 </motion.p>
               </div>
 
-              {/* Action Buttons: Expand details, Focus play, and 3-dot overflow menu */}
+              {/* Action Buttons: Start, Focus play, Expand details, and 3-dot overflow menu */}
               <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                {!isHabit && !todo.done && todo.task_id && todo.tasks?.status !== 'in_progress' && onStart && (
+                  <button
+                    type="button"
+                    onClick={() => onStart(todo)}
+                    aria-label={`Start "${todo.title}"`}
+                    title="Mark in progress"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    <CirclePlay size={11} />
+                    <span>Start</span>
+                  </button>
+                )}
+
                 {!isHabit && !todo.done && (
                   <button
                     type="button"
@@ -172,6 +194,20 @@ export default function DailyTodoCard({
                         onClick={() => setShowMenu(false)}
                       />
                       <div className="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-xl overflow-hidden min-w-[170px] py-1 text-xs">
+                        {!isHabit && !todo.done && todo.task_id && todo.tasks?.status !== 'in_progress' && onStart && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowMenu(false)
+                              onStart(todo)
+                            }}
+                            className="flex items-center gap-2.5 w-full px-3.5 py-2 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors font-medium"
+                          >
+                            <CirclePlay size={13} />
+                            <span>Start task</span>
+                          </button>
+                        )}
+
                         {!isHabit && !todo.done && (
                           <button
                             type="button"
@@ -269,6 +305,31 @@ export default function DailyTodoCard({
               {todo.priority && <PriorityBadge priority={todo.priority as Priority} size="sm" />}
               {todo.category && <CategoryBadge category={todo.category as Category} size="sm" />}
               {course && <CourseBadge course={course} size="xs" />}
+              {!todo.done && todo.tasks?.status === 'in_progress' && (
+                <StatusBadge status="in_progress" />
+              )}
+
+              {/* Repeat icon badge */}
+              {todo.tasks?.recurrence_rule && (
+                <span
+                  className="inline-flex items-center gap-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/60 dark:border-indigo-800/50 px-1.5 py-0.5 rounded-full"
+                  title={`Repeats: ${formatRecurrenceLabel(todo.tasks.recurrence_rule)}`}
+                  aria-label={`Repeats: ${formatRecurrenceLabel(todo.tasks.recurrence_rule)}`}
+                >
+                  <Repeat size={10} />
+                </span>
+              )}
+
+              {/* Subtask progress badge */}
+              {subtaskProgress && subtaskProgress.total > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 px-2 py-0.5 rounded-full"
+                  title={`Subtasks: ${subtaskProgress.done} of ${subtaskProgress.total} completed`}
+                >
+                  <ListChecks size={10} className="text-gray-400" />
+                  <span>{subtaskProgress.done}/{subtaskProgress.total}</span>
+                </span>
+              )}
 
               {/* Carried over badge */}
               {todo.carry_over && (

@@ -14,6 +14,45 @@ export function escapeIcsText(text: string): string {
     .replace(/\r\n|\r|\n/g, '\\n')
 }
 
+const utf8Encoder = new TextEncoder()
+
+/**
+ * Folds a single RFC 5545 content line so no physical line exceeds `maxOctets`
+ * UTF-8 bytes (default 75). Continuation lines start with a single SPACE (' ')
+ * after CRLF (`\r\n `), and multi-byte UTF-8 characters / surrogate pairs are
+ * never split across fold boundaries.
+ */
+export function foldIcsLine(line: string, maxOctets = 75): string {
+  const limit = Math.max(2, maxOctets)
+  if (utf8Encoder.encode(line).length <= limit) {
+    return line
+  }
+
+  const segments: string[] = []
+  let current = ''
+  let currentBytes = 0
+  let currentLimit = limit
+
+  for (const codePoint of Array.from(line)) {
+    const cpBytes = utf8Encoder.encode(codePoint).length
+    if (current.length > 0 && currentBytes + cpBytes > currentLimit) {
+      segments.push(current)
+      current = ` ${codePoint}`
+      currentBytes = 1 + cpBytes
+      currentLimit = limit
+    } else {
+      current += codePoint
+      currentBytes += cpBytes
+    }
+  }
+
+  if (current.length > 0) {
+    segments.push(current)
+  }
+
+  return segments.join('\r\n')
+}
+
 /**
  * Formats a YYYY-MM-DD local date string to YYYYMMDD without any Date/UTC conversion.
  */
@@ -176,7 +215,7 @@ export function generateCoursesIcs({
   }
 
   lines.push('END:VCALENDAR')
-  return `${lines.join('\r\n')}\r\n`
+  return `${lines.map((line) => foldIcsLine(line)).join('\r\n')}\r\n`
 }
 
 /** Triggers a browser download of an .ics file */

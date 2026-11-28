@@ -37,6 +37,10 @@ import {
   usePinTask,
   useDeleteTask,
 } from '../hooks/useTasks'
+import { useSubtaskCounts } from '../hooks/useSubtasks'
+import { useAuth } from '../hooks/useAuth'
+import { supabase } from '../lib/supabase'
+import { useQueryClient } from '@tanstack/react-query'
 import type { Exam, Task, TimetableSlot } from '../types'
 import {
   formatExamCountdown,
@@ -65,12 +69,22 @@ type CourseTab = 'tasks' | 'exams' | 'schedule'
 export default function CourseDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const qc = useQueryClient()
 
   const { data: course, isLoading: courseLoading } = useCourse(id)
   const { data: allCoursesData } = useCourses({ includeArchived: true })
   const { data: tasksData, isLoading: tasksLoading } = useTasks({ courseId: id, includeDone: true })
   const { data: examsData, isLoading: examsLoading } = useExams(id)
   const { data: slotsData, isLoading: slotsLoading } = useTimetableSlots(id)
+  const { data: rawSubtaskCounts } = useSubtaskCounts()
+
+  const subtaskCounts = useMemo(() => {
+    if (rawSubtaskCounts && typeof rawSubtaskCounts === 'object' && !Array.isArray(rawSubtaskCounts)) {
+      return rawSubtaskCounts
+    }
+    return {} as Record<string, { done: number; total: number }>
+  }, [rawSubtaskCounts])
 
   const updateCourse = useUpdateCourse()
   const archiveCourse = useArchiveCourse()
@@ -172,19 +186,49 @@ export default function CourseDetail() {
   }
 
   const handleSaveTask = async (data: TaskFormData) => {
+    const { draft_subtasks, ...taskFields } = data
     if (editingTask) {
-      await updateTask.mutateAsync({
-        id: editingTask.id,
-        ...data,
-        energy_level: data.energy_level || null,
-      })
-      toast.success('Task updated')
+      const transitioningToDone = editingTask.status !== 'done' && taskFields.status === 'done'
+      const effectiveRule = taskFields.recurrence_rule ?? editingTask.recurrence_rule
+      if (transitioningToDone && effectiveRule) {
+        const { status: _s, ...nonStatusFields } = taskFields
+        await updateTask.mutateAsync({
+          id: editingTask.id,
+          ...nonStatusFields,
+          energy_level: taskFields.energy_level || null,
+        })
+        await toggleTask.mutateAsync({
+          id: editingTask.id,
+          done: true,
+          recurrenceRule: effectiveRule,
+        })
+      } else {
+        await updateTask.mutateAsync({
+          id: editingTask.id,
+          ...taskFields,
+          energy_level: taskFields.energy_level || null,
+        })
+        toast.success('Task updated')
+      }
     } else {
-      await createTask.mutateAsync({
-        ...data,
-        course_id: data.course_id ?? course.id,
-        energy_level: data.energy_level || null,
+      const created = await createTask.mutateAsync({
+        ...taskFields,
+        course_id: taskFields.course_id ?? course.id,
+        energy_level: taskFields.energy_level || null,
       })
+      const createdId = created && typeof created === 'object' && 'id' in created ? String(created.id) : null
+      if (createdId && draft_subtasks && draft_subtasks.length > 0 && user?.id) {
+        await supabase.from('subtasks').insert(
+          draft_subtasks.map((stTitle, idx) => ({
+            user_id: user.id,
+            task_id: createdId,
+            title: stTitle,
+            done: false,
+            sort_order: idx,
+          }))
+        )
+        qc.invalidateQueries({ queryKey: ['subtasks'] })
+      }
       toast.success('Task created')
     }
     setTaskSheetOpen(false)
@@ -396,7 +440,15 @@ export default function CourseDetail() {
                   key={task.id}
                   task={task}
                   course={course}
-                  onToggleComplete={(t) => toggleTask.mutate({ id: t.id, done: t.status !== 'done' })}
+                  subtaskProgress={subtaskCounts[task.id] ?? null}
+                  onToggleComplete={(t) =>
+                    toggleTask.mutate({
+                      id: t.id,
+                      done: t.status !== 'done',
+                      recurrenceRule: t.recurrence_rule,
+                    })
+                  }
+                  onStart={(t) => updateTask.mutate({ id: t.id, status: 'in_progress' })}
                   onPin={(taskId, pinned) => pinTask.mutate({ id: taskId, pinned })}
                   onTap={(t) => {
                     setEditingTask(t)
@@ -415,7 +467,14 @@ export default function CourseDetail() {
                       key={task.id}
                       task={task}
                       course={course}
-                      onToggleComplete={(t) => toggleTask.mutate({ id: t.id, done: t.status !== 'done' })}
+                      subtaskProgress={subtaskCounts[task.id] ?? null}
+                      onToggleComplete={(t) =>
+                        toggleTask.mutate({
+                          id: t.id,
+                          done: t.status !== 'done',
+                          recurrenceRule: t.recurrence_rule,
+                        })
+                      }
                       onPin={(taskId, pinned) => pinTask.mutate({ id: taskId, pinned })}
                       onTap={(t) => {
                         setEditingTask(t)
@@ -685,6 +744,19 @@ export default function CourseDetail() {
             setTaskSheetOpen(false)
             setEditingTask(null)
           }}
+          onCompleteTask={
+            editingTask
+              ? () => {
+                  toggleTask.mutate({
+                    id: editingTask.id,
+                    done: true,
+                    recurrenceRule: editingTask.recurrence_rule,
+                  })
+                  setTaskSheetOpen(false)
+                  setEditingTask(null)
+                }
+              : undefined
+          }
           isSubmitting={createTask.isPending || updateTask.isPending}
         />
         {editingTask && (

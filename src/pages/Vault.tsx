@@ -19,6 +19,11 @@ import {
   useBulkDeleteTasks,
 } from '../hooks/useTasks'
 import { useCourses } from '../hooks/useCourses'
+import { useSubtaskCounts } from '../hooks/useSubtasks'
+import { useAuth } from '../hooks/useAuth'
+import { useFocusStore } from '../store/focusStore'
+import { useSafeNavigate } from '../lib/safeNavigate'
+import { supabase } from '../lib/supabase'
 import { isCourseRecord } from '../lib/courses'
 import type { Task, Priority, Course } from '../types'
 import { PRIORITY_ORDER } from '../lib/constants'
@@ -27,6 +32,7 @@ import { showUndo } from '../lib/undo'
 import { safeStorage } from '../lib/safeStorage'
 import { VaultSkeleton } from '../components/ui/Skeleton'
 import { EmptyState } from '../components/ui/EmptyState'
+import toast from 'react-hot-toast'
 import {
   Search,
   X,
@@ -41,6 +47,7 @@ import {
   CheckSquare,
   ArrowUpDown,
   Filter,
+  Play,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -120,16 +127,25 @@ export default function Vault() {
   const [showPriorityPicker, setShowPriorityPicker] = useState(false)
 
   const qc = useQueryClient()
+  const { user } = useAuth()
+  const navigate = useSafeNavigate()
   const { data: rawTasks = [], isLoading } = useTasks({
     includeDone: statusFilter === 'done' || statusFilter === 'all',
     status: statusFilter === 'done' ? 'done' : undefined,
   })
   const { data: rawCourses } = useCourses({ includeArchived: true })
+  const { data: rawSubtaskCounts } = useSubtaskCounts()
   const courses = useMemo(() => {
     const arr = Array.isArray(rawCourses) ? rawCourses : []
     return arr.filter(isCourseRecord)
   }, [rawCourses])
   const courseMap = useMemo(() => new Map<string, Course>(courses.map((c) => [c.id, c])), [courses])
+  const subtaskCounts = useMemo(() => {
+    if (rawSubtaskCounts && typeof rawSubtaskCounts === 'object' && !Array.isArray(rawSubtaskCounts)) {
+      return rawSubtaskCounts
+    }
+    return {} as Record<string, { done: number; total: number }>
+  }, [rawSubtaskCounts])
 
   const createTask = useCreateTask()
   const updateTask = useUpdateTask()
@@ -282,9 +298,23 @@ export default function Vault() {
         resources_url: data.resources_url,
         energy_level: data.energy_level || null,
         pin_to_today: data.pin_to_today,
+        recurrence_rule: data.recurrence_rule,
+        recurrence_until: data.recurrence_until,
       },
       {
-        onSuccess: () => {
+        onSuccess: async (created) => {
+          const createdId = created && typeof created === 'object' && 'id' in created ? String(created.id) : null
+          if (createdId && data.draft_subtasks && data.draft_subtasks.length > 0 && user?.id) {
+            const rows = data.draft_subtasks.map((stTitle, idx) => ({
+              user_id: user.id,
+              task_id: createdId,
+              title: stTitle,
+              done: false,
+              sort_order: idx,
+            }))
+            await supabase.from('subtasks').insert(rows)
+            qc.invalidateQueries({ queryKey: ['subtasks'] })
+          }
           setIsFormOpen(false)
         },
       }
@@ -293,6 +323,41 @@ export default function Vault() {
 
   const handleUpdateTask = (data: TaskFormData) => {
     if (!editingTask) return
+    const transitioningToDone = editingTask.status !== 'done' && data.status === 'done'
+    const effectiveRule = data.recurrence_rule ?? editingTask.recurrence_rule
+
+    if (transitioningToDone && effectiveRule) {
+      updateTask.mutate(
+        {
+          id: editingTask.id,
+          title: data.title,
+          category: data.category,
+          course_id: data.course_id,
+          priority: data.priority,
+          due_date: data.due_date,
+          due_time: data.due_time,
+          estimate_min: data.estimate_min,
+          description: data.description,
+          resources_url: data.resources_url,
+          energy_level: data.energy_level || null,
+          pin_to_today: data.pin_to_today,
+          recurrence_rule: data.recurrence_rule,
+          recurrence_until: data.recurrence_until,
+        },
+        {
+          onSuccess: () => {
+            toggleComplete.mutate({
+              id: editingTask.id,
+              done: true,
+              recurrenceRule: effectiveRule,
+            })
+            setEditingTask(null)
+          },
+        }
+      )
+      return
+    }
+
     updateTask.mutate(
       {
         id: editingTask.id,
@@ -309,6 +374,8 @@ export default function Vault() {
         resources_url: data.resources_url,
         energy_level: data.energy_level || null,
         pin_to_today: data.pin_to_today,
+        recurrence_rule: data.recurrence_rule,
+        recurrence_until: data.recurrence_until,
       },
       {
         onSuccess: () => {
@@ -347,7 +414,56 @@ export default function Vault() {
   // Toggle complete on a single task
   const handleToggleComplete = (task: Task) => {
     const nextDone = task.status !== 'done'
-    toggleComplete.mutate({ id: task.id, done: nextDone })
+    toggleComplete.mutate({
+      id: task.id,
+      done: nextDone,
+      recurrenceRule: task.recurrence_rule,
+    })
+  }
+
+  // Quick Start action: set status = 'in_progress' and optionally start Focus session
+  const handleStartTask = (task: Task) => {
+    updateTask.mutate({ id: task.id, status: 'in_progress' })
+    const plannedSeconds =
+      task.estimate_min && task.estimate_min > 0
+        ? Math.min(task.estimate_min * 60, 7200)
+        : 25 * 60
+
+    toast(
+      (t) => (
+        <div className="flex items-center justify-between gap-3 text-xs font-medium">
+          <span className="text-gray-200 truncate">Started &ldquo;{task.title}&rdquo;</span>
+          <button
+            type="button"
+            onClick={async () => {
+              toast.dismiss(t.id)
+              await useFocusStore.getState().startSession({
+                taskId: task.id,
+                taskTitle: task.title,
+                kind: 'focus',
+                plannedSeconds,
+                userId: user?.id,
+              })
+              navigate('/focus/run')
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shrink-0"
+          >
+            <Play size={11} className="fill-current" />
+            <span>Start Focus</span>
+          </button>
+        </div>
+      ),
+      {
+        duration: 5000,
+        style: {
+          background: '#111827',
+          color: '#f9fafb',
+          border: '1px solid #374151',
+          borderRadius: '14px',
+          padding: '10px 14px',
+        },
+      }
+    )
   }
 
   // Bulk selection handlers
@@ -700,9 +816,11 @@ export default function Vault() {
                     key={t.id}
                     task={t}
                     course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
+                    subtaskProgress={subtaskCounts[t.id] ?? null}
                     onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
                     onTap={(task) => setEditingTask(task)}
                     onToggleComplete={handleToggleComplete}
+                    onStart={handleStartTask}
                     isPinning={pinTask.isPending}
                     isSelectionMode={isSelectionMode}
                     isSelected={selectedIds.has(t.id)}
@@ -728,9 +846,11 @@ export default function Vault() {
                     key={t.id}
                     task={t}
                     course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
+                    subtaskProgress={subtaskCounts[t.id] ?? null}
                     onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
                     onTap={(task) => setEditingTask(task)}
                     onToggleComplete={handleToggleComplete}
+                    onStart={handleStartTask}
                     isPinning={pinTask.isPending}
                     isSelectionMode={isSelectionMode}
                     isSelected={selectedIds.has(t.id)}
@@ -756,9 +876,11 @@ export default function Vault() {
                     key={t.id}
                     task={t}
                     course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
+                    subtaskProgress={subtaskCounts[t.id] ?? null}
                     onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
                     onTap={(task) => setEditingTask(task)}
                     onToggleComplete={handleToggleComplete}
+                    onStart={handleStartTask}
                     isPinning={pinTask.isPending}
                     isSelectionMode={isSelectionMode}
                     isSelected={selectedIds.has(t.id)}
@@ -784,9 +906,11 @@ export default function Vault() {
                     key={t.id}
                     task={t}
                     course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
+                    subtaskProgress={subtaskCounts[t.id] ?? null}
                     onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
                     onTap={(task) => setEditingTask(task)}
                     onToggleComplete={handleToggleComplete}
+                    onStart={handleStartTask}
                     isPinning={pinTask.isPending}
                     isSelectionMode={isSelectionMode}
                     isSelected={selectedIds.has(t.id)}
@@ -812,9 +936,11 @@ export default function Vault() {
                     key={t.id}
                     task={t}
                     course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
+                    subtaskProgress={subtaskCounts[t.id] ?? null}
                     onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
                     onTap={(task) => setEditingTask(task)}
                     onToggleComplete={handleToggleComplete}
+                    onStart={handleStartTask}
                     isPinning={pinTask.isPending}
                     isSelectionMode={isSelectionMode}
                     isSelected={selectedIds.has(t.id)}
@@ -833,9 +959,11 @@ export default function Vault() {
               key={t.id}
               task={t}
               course={t.course_id ? courseMap.get(t.course_id) ?? null : null}
+              subtaskProgress={subtaskCounts[t.id] ?? null}
               onPin={(id, p) => pinTask.mutate({ id, pinned: p })}
               onTap={(task) => setEditingTask(task)}
               onToggleComplete={handleToggleComplete}
+              onStart={handleStartTask}
               isPinning={pinTask.isPending}
               isSelectionMode={isSelectionMode}
               isSelected={selectedIds.has(t.id)}
@@ -879,6 +1007,10 @@ export default function Vault() {
               courses={courses}
               onSubmit={handleUpdateTask}
               onCancel={() => setEditingTask(null)}
+              onCompleteTask={() => {
+                handleToggleComplete(editingTask)
+                setEditingTask(null)
+              }}
               isSubmitting={updateTask.isPending}
             />
             {/* Delete button (no window.confirm, uses showUndo) */}

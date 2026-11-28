@@ -459,7 +459,16 @@ export default function Home() {
                       <CheckboxRing
                         checked={item.done}
                         onChange={(checked) =>
-                          toggleTodo.mutate({ id: item.id, done: checked })
+                          toggleTodo.mutate(
+                            item.task_id && item.tasks?.recurrence_rule
+                              ? {
+                                  id: item.id,
+                                  done: checked,
+                                  taskId: item.task_id,
+                                  recurrenceRule: item.tasks.recurrence_rule,
+                                }
+                              : { id: item.id, done: checked }
+                          )
                         }
                         priority={priority}
                         label={`Complete ${item.title}`}

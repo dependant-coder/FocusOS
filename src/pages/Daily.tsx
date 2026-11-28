@@ -17,7 +17,13 @@ import {
   useMoveTodoDate,
 } from '../hooks/useDailyTodos'
 import { useCourses, useTimetableSlots } from '../hooks/useCourses'
+import { useUpdateTask } from '../hooks/useTasks'
+import { useSubtaskCounts } from '../hooks/useSubtasks'
+import { useDailyCapacity } from '../hooks/useDailyCapacity'
+import { useFocusStore } from '../store/focusStore'
+import { useSafeNavigate } from '../lib/safeNavigate'
 import { isCourseRecord } from '../lib/courses'
+import { calculatePlannedMinutes, isOverDailyCapacity } from '../lib/taskDepth'
 import { showUndo } from '../lib/undo'
 import { todayLocal, addDaysLocal } from '../lib/dates'
 import { PRIORITY_ORDER } from '../lib/constants'
@@ -31,6 +37,8 @@ import {
   ChevronDown,
   ChevronRight,
   PartyPopper,
+  AlertTriangle,
+  Play,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../hooks/useAuth'
@@ -40,13 +48,17 @@ import toast from 'react-hot-toast'
 export default function Daily() {
   const { user } = useAuth()
   const qc = useQueryClient()
-  const { data: rawTodos = [], isLoading } = useDailyTodos()
+  const navigate = useSafeNavigate()
+  const { data: rawTodos, isLoading } = useDailyTodos()
   const { data: rawCourses } = useCourses({ includeArchived: true })
   const { data: rawSlots } = useTimetableSlots()
+  const { data: rawSubtaskCounts } = useSubtaskCounts()
+  const dailyCapacityMin = useDailyCapacity()
   const toggleTodo = useToggleDailyTodo()
   const deleteTodo = useDeleteDailyTodo()
   const toggleMustDo = useToggleMustDo()
   const moveTodoDate = useMoveTodoDate()
+  const updateTask = useUpdateTask()
 
   const courses = useMemo<Course[]>(() => {
     const arr = Array.isArray(rawCourses) ? rawCourses : []
@@ -56,17 +68,31 @@ export default function Daily() {
     return Array.isArray(rawSlots) ? rawSlots : []
   }, [rawSlots])
   const courseMap = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses])
+  const subtaskCounts = useMemo(() => {
+    if (rawSubtaskCounts && typeof rawSubtaskCounts === 'object' && !Array.isArray(rawSubtaskCounts)) {
+      return rawSubtaskCounts
+    }
+    return {} as Record<string, { done: number; total: number }>
+  }, [rawSubtaskCounts])
 
   const quickAddRef = useRef<QuickAddBarHandle>(null)
   const [isPlanOpen, setIsPlanOpen] = useState(false)
   const [selectedTodo, setSelectedTodo] = useState<DailyTodoWithTask | null>(null)
   const [showCompleted, setShowCompleted] = useState(false)
   const [celebrationDismissed, setCelebrationDismissed] = useState(false)
+  const [capacityWarningDismissed, setCapacityWarningDismissed] = useState(false)
 
   const prefersReducedMotion = useReducedMotion()
   const todayKey = todayLocal()
 
-  const todos = (rawTodos ?? []) as DailyTodoWithTask[]
+  const todos = useMemo<DailyTodoWithTask[]>(
+    () => (Array.isArray(rawTodos) ? (rawTodos as DailyTodoWithTask[]) : []),
+    [rawTodos]
+  )
+
+  const plannedMinutes = useMemo(() => calculatePlannedMinutes(todos), [todos])
+  const showCapacityWarning =
+    isOverDailyCapacity(plannedMinutes, dailyCapacityMin) && !capacityWarningDismissed
 
   // Separate todos into sections
   const mustDos = todos.filter((t) => t.must_do && !t.done)
@@ -167,14 +193,92 @@ export default function Daily() {
     toggleMustDo.mutate({ id: todo.id, must_do: !todo.must_do })
   }
 
+  const handleToggleTodo = (todo: DailyTodoWithTask, done: boolean) => {
+    toggleTodo.mutate({
+      id: todo.id,
+      done,
+      habitId: todo.habit_id,
+      taskId: todo.task_id,
+      recurrenceRule: todo.tasks?.recurrence_rule ?? null,
+    })
+  }
+
+  const handleStartTask = (todo: DailyTodoWithTask) => {
+    if (!todo.task_id) return
+    updateTask.mutate({ id: todo.task_id, status: 'in_progress' })
+    const plannedSeconds =
+      todo.tasks?.estimate_min && todo.tasks.estimate_min > 0
+        ? Math.min(todo.tasks.estimate_min * 60, 7200)
+        : 25 * 60
+
+    toast(
+      (t) => (
+        <div className="flex items-center justify-between gap-3 text-xs font-medium">
+          <span className="text-gray-200 truncate">Started &ldquo;{todo.title}&rdquo;</span>
+          <button
+            type="button"
+            onClick={async () => {
+              toast.dismiss(t.id)
+              await useFocusStore.getState().startSession({
+                taskId: todo.task_id,
+                taskTitle: todo.title,
+                kind: 'focus',
+                plannedSeconds,
+                userId: user?.id,
+              })
+              navigate('/focus/run')
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shrink-0"
+          >
+            <Play size={11} className="fill-current" />
+            <span>Start Focus</span>
+          </button>
+        </div>
+      ),
+      {
+        duration: 5000,
+        style: {
+          background: '#111827',
+          color: '#f9fafb',
+          border: '1px solid #374151',
+          borderRadius: '14px',
+          padding: '10px 14px',
+        },
+      }
+    )
+  }
+
   return (
     <PageShell title="Daily" size="narrow">
       <DailyProgressHeader
         completed={doneCount}
         total={totalCount}
         date={new Date()}
+        plannedMinutes={plannedMinutes}
         onOpenPlanDay={() => setIsPlanOpen(true)}
       />
+
+      {/* Gentle, dismissible daily capacity warning */}
+      {showCapacityWarning && (
+        <div
+          role="status"
+          data-testid="daily-capacity-warning"
+          className="mx-4 mt-3 px-3.5 py-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/50 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 text-xs font-medium text-amber-900 dark:text-amber-200">
+            <AlertTriangle size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>Today looks full. Consider moving something.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCapacityWarningDismissed(true)}
+            aria-label="Dismiss capacity warning"
+            className="text-xs font-semibold text-amber-700 dark:text-amber-300 hover:text-amber-900 dark:hover:text-amber-100 px-2 py-0.5 rounded-lg shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* 100% Completion once-per-day celebration banner (respects reduced motion) */}
       {showCelebrationBanner && (
@@ -248,11 +352,13 @@ export default function Daily() {
                       key={todo.id}
                       todo={todo}
                       course={todo.tasks?.course_id ? courseMap.get(todo.tasks.course_id) ?? null : null}
-                      onToggle={(id, done) => toggleTodo.mutate({ id, done })}
+                      subtaskProgress={todo.task_id ? subtaskCounts[todo.task_id] ?? null : null}
+                      onToggle={(_id, done) => handleToggleTodo(todo, done)}
                       onDelete={() => handleDelete(todo)}
                       onTap={() => setSelectedTodo(todo)}
                       onMoveTomorrow={handleMoveTomorrow}
                       onToggleMustDo={handleToggleMustDo}
+                      onStart={handleStartTask}
                     />
                   ))}
                 </AnimatePresence>
@@ -279,11 +385,13 @@ export default function Daily() {
                       key={todo.id}
                       todo={todo}
                       course={todo.tasks?.course_id ? courseMap.get(todo.tasks.course_id) ?? null : null}
-                      onToggle={(id, done) => toggleTodo.mutate({ id, done })}
+                      subtaskProgress={todo.task_id ? subtaskCounts[todo.task_id] ?? null : null}
+                      onToggle={(_id, done) => handleToggleTodo(todo, done)}
                       onDelete={() => handleDelete(todo)}
                       onTap={() => setSelectedTodo(todo)}
                       onMoveTomorrow={handleMoveTomorrow}
                       onToggleMustDo={handleToggleMustDo}
+                      onStart={handleStartTask}
                     />
                   ))}
                 </AnimatePresence>
@@ -309,7 +417,7 @@ export default function Daily() {
                     <DailyTodoCard
                       key={todo.id}
                       todo={todo}
-                      onToggle={(id, done) => toggleTodo.mutate({ id, done })}
+                      onToggle={(_id, done) => handleToggleTodo(todo, done)}
                       onDelete={() => handleDelete(todo)}
                       onTap={() => setSelectedTodo(todo)}
                       onMoveTomorrow={handleMoveTomorrow}
@@ -340,11 +448,13 @@ export default function Daily() {
                       key={todo.id}
                       todo={todo}
                       course={todo.tasks?.course_id ? courseMap.get(todo.tasks.course_id) ?? null : null}
-                      onToggle={(id, done) => toggleTodo.mutate({ id, done })}
+                      subtaskProgress={todo.task_id ? subtaskCounts[todo.task_id] ?? null : null}
+                      onToggle={(_id, done) => handleToggleTodo(todo, done)}
                       onDelete={() => handleDelete(todo)}
                       onTap={() => setSelectedTodo(todo)}
                       onMoveTomorrow={handleMoveTomorrow}
                       onToggleMustDo={handleToggleMustDo}
+                      onStart={handleStartTask}
                     />
                   ))}
                 </AnimatePresence>
@@ -386,7 +496,8 @@ export default function Daily() {
                         key={todo.id}
                         todo={todo}
                         course={todo.tasks?.course_id ? courseMap.get(todo.tasks.course_id) ?? null : null}
-                        onToggle={(id, done) => toggleTodo.mutate({ id, done })}
+                        subtaskProgress={todo.task_id ? subtaskCounts[todo.task_id] ?? null : null}
+                        onToggle={(_id, done) => handleToggleTodo(todo, done)}
                         onDelete={() => handleDelete(todo)}
                         onTap={() => setSelectedTodo(todo)}
                         onMoveTomorrow={handleMoveTomorrow}

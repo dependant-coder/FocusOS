@@ -4,11 +4,12 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from './useAuth'
 import { useToday } from './useToday'
 import { todayLocal } from '../lib/dates'
-import type { DailyTodo, DailyTodoInsert } from '../types'
+import type { DailyTodo, DailyTodoInsert, DailyTodoWithTask, Task } from '../types'
 import type { HabitLog } from './useHabits'
 import toast from 'react-hot-toast'
 import { randomUUID } from '../lib/uuid'
 import { MUTATION_KEYS, MUTATION_SCOPE } from '../lib/mutationDefaults'
+import { executeCompleteTaskRpc, showRecurringNextToast } from '../lib/recurringToast'
 
 /** Fetch all daily_todos for today, with joined task details */
 export function useDailyTodos() {
@@ -37,82 +38,125 @@ export function useDailyTodos() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('daily_todos')
-        .select('*, tasks(id, description, resources_url, due_time, estimate_min, course_id)')
+        .select('*, tasks(id, description, resources_url, due_time, estimate_min, course_id, status, due_date, recurrence_rule, recurrence_until)')
         .eq('user_id', user!.id)
         .eq('date', today)
         .order('created_at', { ascending: true })
 
       if (error) throw error
-      return data as (DailyTodo & {
-        tasks: {
-          id?: string
-          description: string | null
-          resources_url: string | null
-          due_time?: string | null
-          estimate_min?: number | null
-          course_id?: string | null
-        } | null
-      })[]
+      return data as DailyTodoWithTask[]
     },
   })
 }
 
-/** Toggle a daily todo's done status (optimistic) */
+export interface ToggleDailyTodoVariables {
+  id: string
+  done: boolean
+  habitId?: string | null
+  taskId?: string | null
+  recurrenceRule?: string | null
+  date?: string | null
+  userId?: string | null
+}
+
+/** Toggle a daily todo's done status (optimistic; recurring tasks route through complete_task RPC) */
 export function useToggleDailyTodo() {
   const qc = useQueryClient()
   const { user } = useAuth()
 
+  const resolveTodoMeta = (vars: ToggleDailyTodoVariables) => {
+    const today = vars.date || todayLocal()
+    const effectiveUserId = vars.userId || user?.id
+    const key = ['daily_todos', effectiveUserId, today]
+    const cached = qc.getQueryData<DailyTodoWithTask[]>(key)
+    const item = Array.isArray(cached) ? cached.find((t) => t.id === vars.id) : undefined
+
+    const taskId = vars.taskId !== undefined ? vars.taskId : (item?.task_id ?? null)
+    let recurrenceRule =
+      vars.recurrenceRule !== undefined
+        ? vars.recurrenceRule
+        : (item?.tasks?.recurrence_rule ?? undefined)
+
+    if (recurrenceRule === undefined && taskId) {
+      const taskQueries = qc.getQueriesData<Task[]>({ queryKey: ['tasks'] })
+      for (const [, list] of taskQueries) {
+        if (!Array.isArray(list)) continue
+        const found = list.find((t) => t.id === taskId)
+        if (found) {
+          recurrenceRule = found.recurrence_rule
+          break
+        }
+      }
+    }
+
+    return {
+      today,
+      effectiveUserId,
+      item,
+      taskId,
+      recurrenceRule: recurrenceRule ?? null,
+    }
+  }
+
   const mutation = useMutation({
     mutationKey: MUTATION_KEYS.toggleDailyTodo,
     scope: MUTATION_SCOPE,
-    mutationFn: async ({
-      id,
-      done,
-      habitId,
-      date,
-      userId,
-    }: {
-      id: string
-      done: boolean
-      habitId?: string | null
-      date?: string | null
-      userId?: string | null
-    }) => {
-      const today = date || todayLocal()
-      const effectiveUserId = userId || user?.id
-      const key = ['daily_todos', effectiveUserId, today]
-      const cached = qc.getQueryData<DailyTodo[]>(key)
-      const item = cached?.find((t) => t.id === id)
+    mutationFn: async (vars: ToggleDailyTodoVariables) => {
+      const { today, effectiveUserId, item, taskId, recurrenceRule } = resolveTodoMeta(vars)
+
+      if (vars.done && taskId) {
+        let effectiveRule = recurrenceRule
+        if (!effectiveRule && vars.recurrenceRule === undefined) {
+          const { data: taskRow } = await supabase
+            .from('tasks')
+            .select('recurrence_rule')
+            .eq('id', taskId)
+            .maybeSingle()
+          effectiveRule = taskRow?.recurrence_rule ?? null
+        }
+
+        if (effectiveRule) {
+          const rpcRes = await executeCompleteTaskRpc(taskId)
+          return {
+            __recurring: true as const,
+            originalTaskId: taskId,
+            today,
+            userId: effectiveUserId,
+            ...rpcRes,
+          }
+        }
+      }
 
       const { error } = await supabase
         .from('daily_todos')
-        .update({ done })
-        .eq('id', id)
+        .update({ done: vars.done })
+        .eq('id', vars.id)
 
       if (error) throw error
 
-      const targetHabitId = habitId || item?.habit_id
+      const targetHabitId = vars.habitId || item?.habit_id
       if (targetHabitId && effectiveUserId) {
         await supabase.from('habit_logs').upsert(
           {
             habit_id: targetHabitId,
             user_id: effectiveUserId,
-            date: date || item?.date || today,
-            completed: done,
+            date: vars.date || item?.date || today,
+            completed: vars.done,
           },
           { onConflict: 'habit_id,date' }
         )
       }
+      return null
     },
     onMutate: async ({ id, done, date }) => {
       const today = date || todayLocal()
       const key = ['daily_todos', user?.id, today]
       await qc.cancelQueries({ queryKey: key })
       const prev = qc.getQueryData<DailyTodo[]>(key)
-      const item = prev?.find((t) => t.id === id)
+      const item = Array.isArray(prev) ? prev.find((t) => t.id === id) : undefined
 
       qc.setQueryData<DailyTodo[]>(key, (old) =>
-        old?.map((t) => (t.id === id ? { ...t, done } : t))
+        Array.isArray(old) ? old.map((t) => (t.id === id ? { ...t, done } : t)) : old
       )
 
       if (item?.habit_id && user) {
@@ -140,6 +184,23 @@ export function useToggleDailyTodo() {
 
       return { prev, key }
     },
+    onSuccess: (data) => {
+      if (
+        data &&
+        typeof data === 'object' &&
+        '__recurring' in data &&
+        data.__recurring &&
+        data.newTaskId
+      ) {
+        showRecurringNextToast(qc, {
+          originalTaskId: data.originalTaskId,
+          newTaskId: data.newTaskId,
+          nextDueDate: data.nextDueDate,
+          userId: data.userId,
+          date: data.today,
+        })
+      }
+    },
     onError: (_err, _vars, ctx) => {
       if (ctx?.prev && ctx?.key) {
         qc.setQueryData(ctx.key, ctx.prev)
@@ -151,31 +212,34 @@ export function useToggleDailyTodo() {
       qc.invalidateQueries({ queryKey: ['habit_logs'] })
       qc.invalidateQueries({ queryKey: ['habits'] })
       qc.invalidateQueries({ queryKey: ['tasks'] })
+      qc.invalidateQueries({ queryKey: ['subtasks'] })
     },
   })
 
+  const buildNorm = (vars: ToggleDailyTodoVariables): ToggleDailyTodoVariables => {
+    const meta = resolveTodoMeta(vars)
+    return {
+      ...vars,
+      habitId: vars.habitId ?? meta.item?.habit_id ?? null,
+      taskId: meta.taskId,
+      recurrenceRule: vars.recurrenceRule !== undefined ? vars.recurrenceRule : meta.recurrenceRule,
+      date: meta.today,
+      userId: meta.effectiveUserId ?? null,
+    }
+  }
+
   const wrappedMutate = (
-    vars: { id: string; done: boolean; habitId?: string | null; date?: string | null; userId?: string | null },
+    vars: ToggleDailyTodoVariables,
     options?: Parameters<typeof mutation.mutate>[1]
   ) => {
-    const norm = {
-      ...vars,
-      date: vars.date ?? todayLocal(),
-      userId: vars.userId ?? user?.id,
-    }
-    return mutation.mutate(norm, options)
+    return mutation.mutate(buildNorm(vars), options)
   }
 
   const wrappedMutateAsync = (
-    vars: { id: string; done: boolean; habitId?: string | null; date?: string | null; userId?: string | null },
+    vars: ToggleDailyTodoVariables,
     options?: Parameters<typeof mutation.mutateAsync>[1]
   ) => {
-    const norm = {
-      ...vars,
-      date: vars.date ?? todayLocal(),
-      userId: vars.userId ?? user?.id,
-    }
-    return mutation.mutateAsync(norm, options)
+    return mutation.mutateAsync(buildNorm(vars), options)
   }
 
   return {

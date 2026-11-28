@@ -263,6 +263,7 @@ export type Database = {
       profiles: {
         Row: {
           created_at: string | null
+          daily_capacity_min: number | null
           habit_grace_days: number
           id: string
           last_reminder_date: string | null
@@ -280,6 +281,7 @@ export type Database = {
         }
         Insert: {
           created_at?: string | null
+          daily_capacity_min?: number | null
           habit_grace_days?: number
           id: string
           last_reminder_date?: string | null
@@ -297,6 +299,7 @@ export type Database = {
         }
         Update: {
           created_at?: string | null
+          daily_capacity_min?: number | null
           habit_grace_days?: number
           id?: string
           last_reminder_date?: string | null
@@ -344,6 +347,44 @@ export type Database = {
         }
         Relationships: []
       }
+      subtasks: {
+        Row: {
+          created_at: string
+          done: boolean
+          id: string
+          sort_order: number
+          task_id: string
+          title: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          done?: boolean
+          id?: string
+          sort_order?: number
+          task_id: string
+          title: string
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          done?: boolean
+          id?: string
+          sort_order?: number
+          task_id?: string
+          title?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "subtasks_same_owner"
+            columns: ["user_id", "task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["user_id", "id"]
+          },
+        ]
+      }
       tasks: {
         Row: {
           auto_escalate: boolean
@@ -360,6 +401,9 @@ export type Database = {
           is_overdue: boolean
           pin_to_today: boolean
           priority: string
+          recurrence_rule: string | null
+          recurrence_source_id: string | null
+          recurrence_until: string | null
           resources_url: string | null
           status: string
           title: string
@@ -381,6 +425,9 @@ export type Database = {
           is_overdue?: boolean
           pin_to_today?: boolean
           priority?: string
+          recurrence_rule?: string | null
+          recurrence_source_id?: string | null
+          recurrence_until?: string | null
           resources_url?: string | null
           status?: string
           title: string
@@ -402,6 +449,9 @@ export type Database = {
           is_overdue?: boolean
           pin_to_today?: boolean
           priority?: string
+          recurrence_rule?: string | null
+          recurrence_source_id?: string | null
+          recurrence_until?: string | null
           resources_url?: string | null
           status?: string
           title?: string
@@ -414,6 +464,13 @@ export type Database = {
             columns: ["user_id", "course_id"]
             isOneToOne: false
             referencedRelation: "courses"
+            referencedColumns: ["user_id", "id"]
+          },
+          {
+            foreignKeyName: "tasks_recurrence_source_same_owner"
+            columns: ["user_id", "recurrence_source_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
             referencedColumns: ["user_id", "id"]
           },
         ]
@@ -536,7 +593,19 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      complete_task: {
+        Args: {
+          p_task_id: string
+        }
+        Returns: string | null
+      }
+      next_occurrence: {
+        Args: {
+          p_rule: string
+          p_after: string
+        }
+        Returns: string | null
+      }
     }
     Enums: {
       [_ in never]: never

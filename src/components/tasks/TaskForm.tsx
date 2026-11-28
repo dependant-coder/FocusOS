@@ -4,7 +4,16 @@ import { PRIORITY_CONFIG, CATEGORY_CONFIG } from '../../lib/constants'
 import { todayLocal, addDaysLocal, parseLocalDate } from '../../lib/dates'
 import { useCourses } from '../../hooks/useCourses'
 import { isCourseRecord, isValidHexColor } from '../../lib/courses'
-import { GraduationCap, Brain, Lightbulb, Pin, BrainCircuit, Zap, Clock, Calendar, BookOpen } from 'lucide-react'
+import {
+  RECURRENCE_WEEKDAYS,
+  WEEKDAY_LABELS,
+  parseRecurrenceRule,
+  validateRecurrenceInput,
+  type RecurrenceKind,
+  type RecurrenceWeekday,
+} from '../../lib/taskDepth'
+import SubtaskChecklist from './SubtaskChecklist'
+import { GraduationCap, Brain, Lightbulb, Pin, BrainCircuit, Zap, Clock, Calendar, BookOpen, Repeat } from 'lucide-react'
 
 const CATEGORY_ICONS = {
   'graduation-cap': GraduationCap,
@@ -34,6 +43,9 @@ export interface TaskFormData {
   resources_url: string | null
   energy_level: 'deep_work' | 'quick_task' | ''
   pin_to_today: boolean
+  recurrence_rule: string | null
+  recurrence_until: string | null
+  draft_subtasks?: string[]
 }
 
 interface TaskFormProps {
@@ -41,10 +53,11 @@ interface TaskFormProps {
   courses?: Course[]
   onSubmit: (data: TaskFormData) => void
   onCancel: () => void
+  onCompleteTask?: () => void
   isSubmitting?: boolean
 }
 
-export default function TaskForm({ initialData, courses: coursesProp, onSubmit, onCancel, isSubmitting }: TaskFormProps) {
+export default function TaskForm({ initialData, courses: coursesProp, onSubmit, onCancel, onCompleteTask, isSubmitting }: TaskFormProps) {
   const { data: fetchedCourses } = useCourses({ includeArchived: true })
   const availableCourses = useMemo(() => {
     const raw = coursesProp ?? (Array.isArray(fetchedCourses) ? fetchedCourses : [])
@@ -69,6 +82,17 @@ export default function TaskForm({ initialData, courses: coursesProp, onSubmit, 
   )
   const [pinToToday, setPinToToday] = useState(initialData?.pin_to_today || false)
 
+  const initialRecurrence = useMemo(
+    () => parseRecurrenceRule(initialData?.recurrence_rule, initialData?.due_date),
+    [initialData?.recurrence_rule, initialData?.due_date]
+  )
+  const [recurrenceKind, setRecurrenceKind] = useState<RecurrenceKind>(initialRecurrence.kind)
+  const [recurrenceWeekdays, setRecurrenceWeekdays] = useState<RecurrenceWeekday[]>(initialRecurrence.weekdays)
+  const [recurrenceMonthDay, setRecurrenceMonthDay] = useState<string>(String(initialRecurrence.monthDay))
+  const [recurrenceUntil, setRecurrenceUntil] = useState<string>(initialData?.recurrence_until || '')
+  const [recurrenceError, setRecurrenceError] = useState<string | null>(null)
+  const [draftSubtasks, setDraftSubtasks] = useState<string[]>([])
+
   const [showDesc, setShowDesc] = useState(!!initialData?.description)
   const [showLink, setShowLink] = useState(!!initialData?.resources_url)
   const dateInputRef = useRef<HTMLInputElement>(null)
@@ -77,9 +101,41 @@ export default function TaskForm({ initialData, courses: coursesProp, onSubmit, 
   const tomorrowStr = addDaysLocal(todayStr, 1)
   const nextMonStr = getNextMonday()
 
+  const handleDueDateChange = (nextDate: string) => {
+    setDueDate(nextDate)
+    setRecurrenceError(null)
+    if (!nextDate) {
+      setRecurrenceKind('none')
+      setRecurrenceUntil('')
+    } else if (recurrenceKind === 'monthly' && !recurrenceMonthDay) {
+      setRecurrenceMonthDay(String(parseLocalDate(nextDate).getDate()))
+    }
+  }
+
+  const toggleRecurrenceWeekday = (day: RecurrenceWeekday) => {
+    setRecurrenceError(null)
+    setRecurrenceWeekdays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+    )
+  }
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!title.trim()) return
+
+    const recValidation = validateRecurrenceInput({
+      kind: recurrenceKind,
+      dueDate: dueDate || null,
+      weekdays: recurrenceWeekdays,
+      monthDay: recurrenceMonthDay,
+      untilDate: recurrenceUntil || null,
+    })
+
+    if (!recValidation.valid) {
+      setRecurrenceError(recValidation.error)
+      return
+    }
+    setRecurrenceError(null)
 
     onSubmit({
       title: title.trim(),
@@ -94,6 +150,9 @@ export default function TaskForm({ initialData, courses: coursesProp, onSubmit, 
       resources_url: resourcesUrl.trim() || null,
       energy_level: energyLevel,
       pin_to_today: pinToToday,
+      recurrence_rule: recValidation.rule,
+      recurrence_until: recValidation.until,
+      draft_subtasks: !initialData?.id && draftSubtasks.length > 0 ? draftSubtasks : undefined,
     })
   }
 
@@ -278,7 +337,7 @@ export default function TaskForm({ initialData, courses: coursesProp, onSubmit, 
               <button
                 key={chip.label}
                 type="button"
-                onClick={() => setDueDate(chip.date)}
+                onClick={() => handleDueDateChange(chip.date)}
                 className={`
                   px-2.5 py-1 text-xs font-medium rounded-lg transition-colors
                   ${dueDate === chip.date
@@ -302,7 +361,7 @@ export default function TaskForm({ initialData, courses: coursesProp, onSubmit, 
               <button
                 type="button"
                 onClick={() => {
-                  setDueDate('')
+                  handleDueDateChange('')
                   setDueTime('')
                 }}
                 className="px-2 py-1 text-xs font-medium rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20"
@@ -317,14 +376,16 @@ export default function TaskForm({ initialData, courses: coursesProp, onSubmit, 
               <input
                 ref={dateInputRef}
                 type="date"
+                aria-label="Due date"
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={(e) => handleDueDateChange(e.target.value)}
                 className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-base sm:text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
               />
             </div>
             <div>
               <input
                 type="time"
+                aria-label="Due time"
                 value={dueTime}
                 onChange={(e) => setDueTime(e.target.value)}
                 placeholder="Due time"
@@ -332,6 +393,138 @@ export default function TaskForm({ initialData, courses: coursesProp, onSubmit, 
               />
             </div>
           </div>
+        </div>
+
+        {/* Repeat (Recurrence) */}
+        <div className="space-y-2">
+          <label
+            htmlFor="task-repeat-select"
+            className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider flex items-center gap-1.5"
+          >
+            <Repeat size={12} />
+            <span>Repeat</span>
+          </label>
+
+          <select
+            id="task-repeat-select"
+            value={recurrenceKind}
+            disabled={!dueDate}
+            onChange={(e) => {
+              const nextKind = e.target.value as RecurrenceKind
+              setRecurrenceKind(nextKind)
+              setRecurrenceError(null)
+              if (nextKind === 'none') {
+                setRecurrenceUntil('')
+              } else if (nextKind === 'monthly' && dueDate) {
+                setRecurrenceMonthDay(String(parseLocalDate(dueDate).getDate()))
+              }
+            }}
+            className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-base sm:text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <option value="none">None</option>
+            <option value="daily">Daily</option>
+            <option value="weekdays">Weekdays (Mon–Fri)</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+          </select>
+
+          {!dueDate && (
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Set a due date first to enable repeat.
+            </p>
+          )}
+
+          {dueDate && recurrenceKind === 'weekly' && (
+            <div className="space-y-1.5 pt-1">
+              <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400 block">
+                Repeat on
+              </span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Repeat days of week">
+                {RECURRENCE_WEEKDAYS.map((day) => {
+                  const selected = recurrenceWeekdays.includes(day)
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleRecurrenceWeekday(day)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                        selected
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
+                      }`}
+                    >
+                      {WEEKDAY_LABELS[day]}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {dueDate && recurrenceKind === 'monthly' && (
+            <div className="flex items-center gap-2 pt-1">
+              <label
+                htmlFor="task-repeat-month-day"
+                className="text-xs text-gray-600 dark:text-gray-300"
+              >
+                On day
+              </label>
+              <input
+                id="task-repeat-month-day"
+                type="number"
+                min={1}
+                max={31}
+                value={recurrenceMonthDay}
+                onChange={(e) => {
+                  setRecurrenceMonthDay(e.target.value)
+                  setRecurrenceError(null)
+                }}
+                className="w-20 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-1.5 text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+              />
+              <span className="text-xs text-gray-500 dark:text-gray-400">of every month (1–31)</span>
+            </div>
+          )}
+
+          {dueDate && recurrenceKind !== 'none' && (
+            <div className="flex items-center gap-2 pt-1">
+              <label
+                htmlFor="task-repeat-until"
+                className="text-xs text-gray-600 dark:text-gray-300 shrink-0"
+              >
+                Until (optional)
+              </label>
+              <input
+                id="task-repeat-until"
+                type="date"
+                min={dueDate}
+                value={recurrenceUntil}
+                onChange={(e) => {
+                  setRecurrenceUntil(e.target.value)
+                  setRecurrenceError(null)
+                }}
+                className="flex-1 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-1.5 text-xs text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+              />
+              {recurrenceUntil && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecurrenceUntil('')
+                    setRecurrenceError(null)
+                  }}
+                  className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
+
+          {recurrenceError && (
+            <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">
+              {recurrenceError}
+            </p>
+          )}
         </div>
 
         {/* Estimate */}
@@ -499,6 +692,24 @@ export default function TaskForm({ initialData, courses: coursesProp, onSubmit, 
             />
           </div>
         )}
+
+        {/* Subtasks */}
+        <div className="pt-2 border-t border-gray-100 dark:border-gray-800">
+          <SubtaskChecklist
+            taskId={initialData?.id ?? null}
+            parentDone={status === 'done'}
+            onCompleteParentTask={
+              initialData?.id
+                ? () => {
+                    setStatus('done')
+                    onCompleteTask?.()
+                  }
+                : undefined
+            }
+            draftTitles={draftSubtasks}
+            onDraftChange={setDraftSubtasks}
+          />
+        </div>
 
         {/* Pin to Today */}
         <div className="flex items-center justify-between py-2 border-t border-gray-100 dark:border-gray-800">

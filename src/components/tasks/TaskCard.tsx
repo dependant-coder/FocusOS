@@ -6,14 +6,17 @@ import StatusBadge from './StatusBadge'
 import DateChip from './DateChip'
 import { OverdueBadge } from './OverdueBadge'
 import CourseBadge from '../courses/CourseBadge'
-import { Check, Pin, Plus, Clock, BrainCircuit, Zap, Play } from 'lucide-react'
+import { formatRecurrenceLabel } from '../../lib/taskDepth'
+import { Check, Pin, Plus, Clock, BrainCircuit, Zap, Play, Repeat, ListChecks, CirclePlay } from 'lucide-react'
 
 interface TaskCardProps {
   task: Task
   course?: Course | null
+  subtaskProgress?: { done: number; total: number } | null
   onPin: (id: string, pinned: boolean) => void
   onTap: (task: Task) => void
   onToggleComplete?: (task: Task) => void
+  onStart?: (task: Task) => void
   isPinning?: boolean
   isSelectionMode?: boolean
   isSelected?: boolean
@@ -31,9 +34,11 @@ function formatEstimate(min: number | null | undefined): string | null {
 export default function TaskCard({
   task,
   course,
+  subtaskProgress,
   onPin,
   onTap,
   onToggleComplete,
+  onStart,
   isPinning,
   isSelectionMode,
   isSelected,
@@ -136,9 +141,22 @@ export default function TaskCard({
             )}
           </div>
 
-          {/* Actions: Focus & "+ Today" chip buttons */}
+          {/* Actions: Start, Focus & "+ Today" chip buttons */}
           {!isSelectionMode && (
             <div className="shrink-0 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+              {!isDone && task.status === 'not_started' && onStart && (
+                <button
+                  type="button"
+                  onClick={() => onStart(task)}
+                  aria-label={`Start "${task.title}"`}
+                  title="Mark in progress"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200/60 dark:border-emerald-800/50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                >
+                  <CirclePlay size={11} />
+                  <span>Start</span>
+                </button>
+              )}
+
               {!isDone && (
                 <button
                   type="button"
@@ -190,6 +208,26 @@ export default function TaskCard({
 
           {task.due_date && <DateChip date={task.due_date} dueTime={task.due_time} />}
           {task.is_overdue && !isDone && <OverdueBadge />}
+
+          {task.recurrence_rule && (
+            <span
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400 px-2 py-0.5 rounded-full bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/60 dark:border-indigo-800/50"
+              title={`Repeats: ${formatRecurrenceLabel(task.recurrence_rule)}`}
+              aria-label={`Repeats: ${formatRecurrenceLabel(task.recurrence_rule)}`}
+            >
+              <Repeat size={11} />
+            </span>
+          )}
+
+          {subtaskProgress && subtaskProgress.total > 0 && (
+            <span
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-600 dark:text-gray-300 px-2 py-0.5 rounded-full bg-gray-50 dark:bg-gray-800/80 border border-gray-200/60 dark:border-gray-700/60"
+              title={`Subtasks: ${subtaskProgress.done} of ${subtaskProgress.total} completed`}
+            >
+              <ListChecks size={11} className="text-gray-400" />
+              <span>{subtaskProgress.done}/{subtaskProgress.total}</span>
+            </span>
+          )}
 
           {estimateText && (
             <span

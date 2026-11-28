@@ -66,6 +66,9 @@ const makeTask = (overrides: Partial<Task> = {}): Task => ({
   resources_url: null,
   energy_level: null,
   course_id: 'course-1',
+  recurrence_rule: null,
+  recurrence_until: null,
+  recurrence_source_id: null,
   created_at: '2026-05-01T00:00:00Z',
   updated_at: '2026-05-01T00:00:00Z',
   completed_at: null,
@@ -265,7 +268,10 @@ describe('P4-4: Courses, timetable, exams & ICS', () => {
       expect(ics).toContain('DTSTART;VALUE=DATE:20260531\r\n')
       expect(ics).toContain('DTEND;VALUE=DATE:20260601\r\n')
       expect(ics).toContain('SUMMARY:[CS101] Submit thesis\\, final draft\r\n')
-      expect(ics).toContain('DESCRIPTION:Course: CS101 — Algorithms\\, Trees & Graphs\\nLine 1\\nLine 2\\; check refs\r\n')
+      const unfoldedIcs = ics.replace(/\r\n /g, '')
+      expect(unfoldedIcs).toContain(
+        'DESCRIPTION:Course: CS101 — Algorithms\\, Trees & Graphs\\nLine 1\\nLine 2\\; check refs\r\n'
+      )
 
       // Done tasks excluded
       expect(ics).not.toContain('UID:task-t-done@focusos.app')
